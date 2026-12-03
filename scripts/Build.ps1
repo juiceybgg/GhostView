@@ -45,7 +45,7 @@ function Backup-File([string]$Path, [string]$Why) {
 }
 # Main classes of every mod we know about (the registry plus this one): finding any of them means "a mod is installed".
 function Known-Classes {
-    $c = @('UShufflePercentSubsystem', 'UGvSubsystem', 'UPartyPlaySubsystem', [string]$meta.cls)
+    $c = @('UShufflePercentSubsystem', 'UGvSubsystem', 'UPartyPlaySubsystem', [string]$meta.cls)   # public mods; private ones are always registered
     foreach ($d in (Get-ChildItem $modsDir -Directory -ErrorAction SilentlyContinue)) {
         if (Test-Path "$($d.FullName)\mod.json") { $c += [string]((Get-Content "$($d.FullName)\mod.json" -Raw | ConvertFrom-Json).cls) }
     }

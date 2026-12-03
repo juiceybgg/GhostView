@@ -19,7 +19,7 @@ class ANewParkourCharacter : ACharacter
     void BeginNewRunFromStart() {}
 
     // The cut second character ("Roberta"). The game forces it false in CheckForRobertaMode on every
-    // spawn; CharacterSelect sets it back on. Plain UPROPERTY bool, same flags as the real one.
+    // spawn; a mod can set it back on. Plain UPROPERTY bool, same flags as the real one.
     UPROPERTY()
     bool RobertaMode;
 }

@@ -6,6 +6,8 @@ A VHOLUME mod to keep leaderboard ghosts and watch two of them side by side.
 
 For VHOLUME Steam build 26877153, Windows.
 
+This is a beta. It works for me, but there may still be issues. If something breaks, open an issue and say what you did.
+
 ## What it does
 
 - Keep ghosts. Load a ghost from the leaderboard and click "keep ghost" (under SHARE / IMPORT). The game deletes downloaded ghosts when it starts, kept ones stay.

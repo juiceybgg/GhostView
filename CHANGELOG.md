@@ -4,7 +4,8 @@ Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Eve
 
 ## Unreleased
 
-- Fixed: the installer could take a game file changed by another mod (for example InfiniRace) for the original. It now stops and tells you to uninstall that mod or verify the game files first (#8).
+- Fixed: the installer could take a game file changed by another mod (for example InfiniRace) for the original (#8). It now tells you, and lets you keep that file and continue from the original game file (Steam verifies it for you), or cancel. When you later run RESTORE it asks whether to put your old file back, so your other mod comes back as it was.
+- The installer now also works alongside Shuffle% and Party Play installed separately: each install adds to the others.
 
 Known issues: speed readouts during Watch (#1), install record sometimes not saved (#6), Esc while typing a note can open the pause menu (#7).
 

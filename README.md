@@ -4,6 +4,8 @@ A VHOLUME mod to keep leaderboard ghosts and watch two of them side by side.
 
 [Download 1.0.3](https://github.com/juiceybgg/GhostView/releases/download/v1.0.3/GhostView-1.0.3.zip)
 
+[Watch the video](https://www.youtube.com/watch?v=wmOX39o_W3o) (install, what it does, uninstall).
+
 For VHOLUME Steam build 26877153, Windows.
 
 This is a beta. It works for me, but there may still be issues. If something breaks, open an issue and say what you did.

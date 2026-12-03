@@ -4,6 +4,8 @@ Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Eve
 
 ## Unreleased
 
+- Fixed: the installer could take a game file changed by another mod (for example InfiniRace) for the original. It now stops and tells you to uninstall that mod or verify the game files first (#8).
+
 Known issues: speed readouts during Watch (#1), install record sometimes not saved (#6), Esc while typing a note can open the pause menu (#7).
 
 ## 1.0.3 (2026-12-03)

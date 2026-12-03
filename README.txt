@@ -5,6 +5,8 @@ Keep ghosts from the leaderboard and watch two of them side by side.
 Install
   Close VHOLUME, then run INSTALL.cmd. It builds the mod with the game's own script compiler
   and starts the game when it is done. RESTORE.cmd takes it out again. After a game update run UPDATE.cmd.
+  If anything goes wrong: Steam > right-click VHOLUME > Properties > Installed Files >
+  Verify integrity of game files puts the normal game back (your ghosts and settings stay).
 
 Keeping a ghost
   Open the leaderboard and load someone's ghost with the eye button. A small "keep ghost" button
@@ -23,8 +25,12 @@ Watching
   Compare (button in the list) shows a live + / - on each side: how far ahead or behind that run is
   at the spot it is on, even on different routes.
 
-  Notes: pick one ghost and a small box appears at the end of its row. Type a short note
-  (like "new route") and it is saved and shown after the name.
+  Notes: click a ghost and a small box appears at the end of its row (with two picked, it is on
+  the one you clicked last). Click the box, type a short note (like "new route"), Enter. It is
+  saved and shown after the name.
+
+  Sort: Name, Time and Date buttons at the top. Click again to flip the order. Date is when
+  GhostView first listed that ghost (newest first).
 
   The game is paused while the list is open. F5 closes it; Esc closes it and opens the
   game's pause menu as usual.

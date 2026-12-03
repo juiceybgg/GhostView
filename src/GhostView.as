@@ -168,6 +168,12 @@ class UGvSave : USaveGame
     TArray<FString> NoteKeys;       // ghost key ...
     UPROPERTY()
     TArray<FString> NoteTexts;      // ... and your short note for it
+    UPROPERTY()
+    TArray<FString> SeenKeys;       // ghost keys in the order GhostView first listed them (for newest / oldest)
+    UPROPERTY()
+    int SortBy = 2;                 // 0 name, 1 time, 2 date (first seen)
+    UPROPERTY()
+    bool bSortFlip = false;         // false: A-Z / fastest / newest first
 }
 
 // One ghost we can watch.
@@ -178,6 +184,7 @@ struct FGvGhost
     float64 Time = 0;
     int Kind = 0;       // 0 kept, 1 yours, 2 leaderboard (not kept yet)
     FString Key;
+    int Age = 0;        // place in the first-seen order (higher = newer)
 }
 
 // A camera that follows one recording.
@@ -304,6 +311,7 @@ class UGvPicker : UGvWidget
     UCanvasPanel NoteCv;
     UImage NoteBg;
     UTextBlock NoteTx;
+    TArray<UTextBlock> Sorts;
 
     // While the list pauses the game the subsystem's timer stops; widget Tick keeps running, so it drives Poll then.
     UFUNCTION(BlueprintOverride)
@@ -319,6 +327,13 @@ class UGvPicker : UGvWidget
         MakeRoot();
         Panel = Centered(GV_W, GV_H);
         Text(Panel, "GHOSTS", 22, GvWhite(), 24, 16);
+        for (int b = 0; b < 3; b++)
+        {
+            float X = GV_W - 16 - (3 - b) * 132;
+            Rect(Panel, FLinearColor(1, 1, 1, 0.06), X, 18, 124, 28);
+            Sorts.Add(Text(Panel, "", 12, GvGrey(), X + 10, 24));
+            Hit(Panel, Owner, FName(f"OnSort{b}"), X, 18, 124, 28);
+        }
         Sub = Text(Panel, "", 11, GvGrey(), 26, 54);
         for (int i = 0; i < GV_ROWS; i++)
         {
@@ -576,6 +591,24 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     // ------------------------------------------------------------------ files
 
+    // Writes a ghost to Saved/GhostView/_watch/watch.json.gz (replaced each time); returns its path or "".
+    FString WatchCopy(FGhostReplayData& G)
+    {
+        UGhostReplaySubsystem GS = GetGhostReplaySubsystem();
+        if (GS == nullptr)
+            return "";
+        FString Dir = GS.GetLocalGhostsRootDirectory().Replace("Ghosts", "GhostView") + "/_watch";
+        GS.EnsureDirectoryExists(Dir);
+        FString Base = Dir + "/watch.json.json";       // comes out as watch.json.gz (see KeepGhost)
+        FString Ignored = "";
+        EEasyJsonCompressionFormat Fmt = GS.DetectCompressionFormatFromPath(Dir + "/watch.json.gz", Ignored);
+        if (!GS.SaveReplayDataWithOptionalCompression(G, Base, Fmt))
+            return "";
+        // Use whatever name the game actually wrote (only files the game can find count).
+        TArray<FString> Have = GS.FindAllJsonFilesRecursive(Dir);
+        return Have.Num() > 0 ? Have[0] : "";      // the folder only ever holds this one file
+    }
+
     FString KeptDir()
     {
         UGhostReplaySubsystem GS = GetGhostReplaySubsystem();
@@ -673,11 +706,96 @@ class UGvSubsystem : UScriptWorldSubsystem
                     bHave = true;
             }
             if (!bHave)
+            {
+                C.Age = AgeOf(C.Key);
                 Ghosts.Add(C);
+            }
         }
+        SortGhosts();
         if (QFiles.Num() == 0)
+        {
             CheckPicks();
+            if (bSeenDirty)
+            {
+                bSeenDirty = false;
+                SaveOpt();
+            }
+        }
     }
+
+    bool bSeenDirty = false;
+
+    int AgeOf(FString Key)
+    {
+        int i = Opt.SeenKeys.FindIndex(Key);
+        if (i < 0)
+        {
+            Opt.SeenKeys.Add(Key);
+            bSeenDirty = true;
+            i = Opt.SeenKeys.Num() - 1;
+        }
+        return i;
+    }
+
+    // True if ghost X goes above ghost Y in the list.
+    bool Above(FGvGhost& X, FGvGhost& Y)
+    {
+        bool b = false;
+        bool bSame = false;
+        if (Opt.SortBy == 0)
+        {
+            FString x = X.Who.ToLower();
+            FString y = Y.Who.ToLower();
+            b = x < y;
+            bSame = x == y;
+        }
+        else if (Opt.SortBy == 1)
+        {
+            b = X.Time < Y.Time;
+            bSame = X.Time == Y.Time;
+        }
+        else
+        {
+            b = X.Age > Y.Age;
+            bSame = X.Age == Y.Age;
+        }
+        if (bSame)
+            return false;
+        return Opt.bSortFlip ? !b : b;
+    }
+
+    void SortGhosts()
+    {
+        for (int i = 1; i < Ghosts.Num(); i++)
+        {
+            FGvGhost G = Ghosts[i];
+            int j = i - 1;
+            while (j >= 0 && Above(G, Ghosts[j]))
+            {
+                Ghosts[j + 1] = Ghosts[j];
+                j--;
+            }
+            Ghosts[j + 1] = G;
+        }
+    }
+
+    void SetSort(int By)
+    {
+        if (Opt.SortBy == By)
+            Opt.bSortFlip = !Opt.bSortFlip;
+        else
+        {
+            Opt.SortBy = By;
+            Opt.bSortFlip = false;
+        }
+        SaveOpt();
+        SortGhosts();
+        RefreshPicker();
+    }
+
+    UFUNCTION() void OnSort0() { if (!bOptionsOpen) SetSort(0); }
+    UFUNCTION() void OnSort1() { if (!bOptionsOpen) SetSort(1); }
+    UFUNCTION() void OnSort2() { if (!bOptionsOpen) SetSort(2); }
 
     void ScanGhosts()
     {
@@ -942,7 +1060,9 @@ class UGvSubsystem : UScriptWorldSubsystem
         GS.EnsureDirectoryExists(Dir);
         FString Who = G.Metadata.PlayerName.Replace(" ", "_").Replace("/", "_").Replace("\\", "_").Replace(":", "_").Replace("*", "_").Replace("?", "_");
         int Ms = Math::RoundToInt(GhostSeconds(G) * 1000);
-        FString Base = f"{Dir}/{Who}_{Ms}.json";   // saved as .json.gz (the game's file search only finds .json / .json.gz)
+        // The game's save swaps the last extension for ".gz" (X.json -> X.gz), and its file search only finds
+        // .json / .json.gz: so hand it X.json.json, which comes out as X.json.gz.
+        FString Base = f"{Dir}/{Who}_{Ms}.json.json";
         FString Ignored = "";
         EEasyJsonCompressionFormat Fmt = GS.DetectCompressionFormatFromPath(Base + ".gz", Ignored);
         if (!GS.SaveReplayDataWithOptionalCompression(G, Base, Fmt))
@@ -1040,6 +1160,13 @@ class UGvSubsystem : UScriptWorldSubsystem
         int N = Ghosts.Num();
         int A = IndexOf(PathA);
         int B = IndexOf(PathB);
+        for (int b = 0; b < 3; b++)
+        {
+            bool bOn = Opt.SortBy == b;
+            bool bF = bOn && Opt.bSortFlip;
+            FString L = b == 0 ? (bF ? "Name  Z-A" : "Name  A-Z") : (b == 1 ? (bF ? "Time  slowest" : "Time  fastest") : (bF ? "Date  oldest" : "Date  newest"));
+            Picker.Set(Picker.Sorts[b], L, bOn ? GvGold() : GvGrey());
+        }
         Picker.Set(Picker.Sub, N == 0 ? "No ghosts for this map yet. Load one from the leaderboard and click keep ghost."
             : "Pick two ghosts to watch them side by side. Click again to unselect.", GvGrey());
         for (int i = 0; i < GV_ROWS; i++)
@@ -1073,7 +1200,9 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (bLive && CalNote.Len() > 0 && A >= 0 && B >= 0)
             Picker.Set(Picker.Sub, CalNote, GvGreen());
         int Left = QFiles.Num();
-        if (Left > 0)
+        if (SayUntil > Gameplay::GetRealTimeSeconds())
+            Picker.Set(Picker.Foot, SayText, GvGold());
+        else if (Left > 0)
             Picker.Set(Picker.Foot, f"Loading ghosts... {Left} to go", GvGrey());
         else
             Picker.Set(Picker.Foot, f"{N} ghosts.   Mouse wheel scrolls.   Kept ghosts: Saved/GhostView/{Map}", GvGrey());
@@ -1167,11 +1296,15 @@ class UGvSubsystem : UScriptWorldSubsystem
     }
 
     // The note area sits at the right of the picked row while exactly one ghost is picked.
-    void RefreshNote(int A, int B)
+    void RefreshNote(int PickA, int PickB)
     {
         UCanvasPanel Cv = Picker.NoteCv;
+        // The note belongs to the picked ghost you clicked last (or the only one picked).
+        int A = PickA;
+        if (LastPick.Len() > 0 && (LastPick == PathA || LastPick == PathB))
+            A = IndexOf(LastPick);
         int Row = A - Top;
-        bool bShow = !bOptionsOpen && A >= 0 && B < 0 && Row >= 0 && Row < GV_ROWS;
+        bool bShow = !bOptionsOpen && A >= 0 && Row >= 0 && Row < GV_ROWS;
         Cv.SetVisibility(bShow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
         if (!bShow)
         {
@@ -1209,12 +1342,18 @@ class UGvSubsystem : UScriptWorldSubsystem
         Picker.NoteBg.SetColorAndOpacity(FLinearColor(1, 1, 1, bTyping ? 0.16 : 0.08));
     }
 
+    FString LastPick;
+
     void PickRow(int i)
     {
         int k = Top + i;
         if (bOptionsOpen || k >= Ghosts.Num())
             return;
         FString P = Ghosts[k].Path;
+        if (P != PathA && P != PathB)
+            LastPick = P;
+        else
+            LastPick = P == PathA ? PathB : PathA;     // unpicking: the note moves to the other pick
         if (P == PathA)
         {
             PathA = PathB;
@@ -1618,10 +1757,16 @@ class UGvSubsystem : UScriptWorldSubsystem
     {
         int A = IndexOf(PathA);
         int B = IndexOf(PathB);
-        if (A < 0 || !LoadData(PathA, DataA))
+        if (A < 0 || B < 0)
+        {
+            Say("Pick two ghosts first.");
             return;
-        if (B < 0 || !LoadData(PathB, DataB))
+        }
+        if (!LoadData(PathA, DataA) || !LoadData(PathB, DataB))
+        {
+            Say("Could not read one of those ghost files.");
             return;
+        }
         bTwo = true;
         if (bTwo && bLive)
             Calibrate();
@@ -1631,6 +1776,11 @@ class UGvSubsystem : UScriptWorldSubsystem
         NameB = bTwo ? Ghosts[B].Who + "   " + TimeText(Ghosts[B].Time) : "";
         UGhostReplaySubsystem GS = GetGhostReplaySubsystem();
         FString Lead = (bTwo && LenB > LenA) ? PathB : PathA;
+        // The game does not always load a ghost straight from its own save folders: give it a copy written
+        // like a kept ghost (those always load), in a folder the list never shows.
+        FString Copy = WatchCopy((bTwo && LenB > LenA) ? DataB : DataA);
+        if (Copy.Len() > 0)
+            Lead = Copy;
         WatchLead = Lead;
         Retries = 0;
         if (GS == nullptr)
@@ -1638,8 +1788,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         // Empty the game's ghost slots first: a ghost already loaded there (e.g. one opened from the leaderboard)
         // can win the slot, and the viewer would then sit on that one with its clock not running.
         GS.ClearAllReplays();
-        if (!GS.ForceLoadGhostSlot(Lead, "", 0))
-            return;
+        bLoaded = GS.ForceLoadGhostSlot(Lead, "", 0);   // refused right after clearing? retried in WatchTick
         SetPicker(false);
         // Whole view: each picture is 16:9 like the game's own view. Fill: each half is tall and cropped.
         int W = bTwo ? 960 : 1920;
@@ -1677,6 +1826,18 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     float64 WatchStart = 0;
     FString WatchLead;
+    bool bLoaded = false;
+    FString SayText;
+    float64 SayUntil = -1;
+
+    // A short message in the list's footer for a few seconds.
+    void Say(FString T)
+    {
+        SayText = T;
+        SayUntil = Gameplay::GetRealTimeSeconds() + 6;
+        if (bPickerOpen)
+            RefreshPicker();
+    }
     int Retries = 0;
     float64 PovSince = 0;
     bool bMoving = false;
@@ -1786,6 +1947,25 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (GI == nullptr || GS == nullptr)
             return;
         // Give the loaded ghost a moment to spawn, then enter the game's ghost camera on it.
+        if (!bPov && !bLoaded)
+        {
+            if (Now >= NextPovTry)
+            {
+                bLoaded = GS.ForceLoadGhostSlot(WatchLead, "", 0);
+                NextPovTry = Now + 0.3;
+                if (bLoaded)
+                {
+                    WatchStart = Now;
+                    bRestarted = false;
+                }
+                else if (Now - WatchStart > 4)
+                {
+                    StopWatch(false);
+                    Say("The game would not load that ghost. Try again.");
+                }
+            }
+            return;
+        }
         if (!bPov)
         {
             if (Now - WatchStart < 0.4)
@@ -1808,7 +1988,10 @@ class UGvSubsystem : UScriptWorldSubsystem
                 bMoving = false;
             }
             else if (Now - WatchStart > 6)
+            {
                 StopWatch(false);
+                Say("The game's ghost viewer did not open. Try again.");
+            }
             return;
         }
         // Left the ghost camera with the game's own key (Esc): back to the list.
@@ -1834,6 +2017,7 @@ class UGvSubsystem : UScriptWorldSubsystem
             if (Clock > 0.01)
             {
                 bMoving = true;
+                Screen.Set(Screen.Help, "F5 back to the list", FLinearColor(1, 1, 1, 0.6));
                 Screen.PicL.SetVisibility(ESlateVisibility::HitTestInvisible);
                 Screen.PicR.SetVisibility(ESlateVisibility::HitTestInvisible);
             }
@@ -1841,18 +2025,21 @@ class UGvSubsystem : UScriptWorldSubsystem
             {
                 Screen.PicL.SetVisibility(ESlateVisibility::Hidden);
                 Screen.PicR.SetVisibility(ESlateVisibility::Hidden);
-                if (Now - PovSince > 2.5)
+                if (Now - PovSince > 10)
                 {
                     GI.StopGhostPOV(false);
                     bPov = false;
                     Retries++;
-                    if (Retries <= 2)
+                    if (Retries <= 1)
                         GS.ClearAllReplays();
-                    if (Retries > 2 || !GS.ForceLoadGhostSlot(WatchLead, "", 0))
+                    if (Retries > 1)
                     {
                         StopWatch(false);
+                        Say("The game's ghost viewer did not start. Try again.");
                         return;
                     }
+                    bLoaded = GS.ForceLoadGhostSlot(WatchLead, "", 0);
+                    NextPovTry = Now;
                     bRestarted = false;
                     WatchStart = Now;
                 }

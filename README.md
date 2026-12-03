@@ -2,7 +2,7 @@
 
 A VHOLUME mod to keep leaderboard ghosts and watch two of them side by side.
 
-[Download 1.0.2](https://github.com/juiceybgg/GhostView/releases/download/v1.0.2/GhostView-1.0.2.zip)
+[Download 1.0.3](https://github.com/juiceybgg/GhostView/releases/download/v1.0.3/GhostView-1.0.3.zip)
 
 For VHOLUME Steam build 26877153, Windows.
 
@@ -13,7 +13,8 @@ This is a beta. It works for me, but there may still be issues. If something bre
 - Keep ghosts. Load a ghost from the leaderboard and click "keep ghost" (under SHARE / IMPORT). The game deletes downloaded ghosts when it starts, kept ones stay.
 - Watch two at once. Press F5 in a level, pick two ghosts and press Watch. They play side by side in the game's own ghost viewer, so its timeline, pause, rewind and precision mode work for both.
 - Compare. Shows a live + / - on each side, how far ahead or behind that run is, even when the routes differ.
-- Notes. Pick one ghost and type a short note next to it, like "new route".
+- Notes. Click a ghost and type a short note next to it, like "new route".
+- Sort the list by name, time or date (newest first), either way round.
 - Settings. Picture fit or fill, field of view, sides, labels, and ten colour themes.
 
 ## Install
@@ -23,6 +24,8 @@ This is a beta. It works for me, but there may still be issues. If something bre
 3. The game starts when it's done. Press F5 in a level.
 
 To uninstall, run `RESTORE.cmd`. Your kept ghosts and settings stay; `DELETE-DATA.cmd` removes them too.
+
+If anything goes wrong, you can always get the normal game back with Steam: right-click VHOLUME > Properties > Installed Files > Verify integrity of game files. That puts the game's own files back (your ghosts and settings are not touched).
 
 ## Game updated?
 

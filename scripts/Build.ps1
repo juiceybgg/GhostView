@@ -107,6 +107,11 @@ try {
     elseif ($state.mergedSha -and $liveSha -eq $state.mergedSha) {
         # our own merged cache is installed: original unchanged
     }
+    elseif ((Has-Mod $live) -and (Test-Path $stock) -and $buildId -ne 'unknown' -and $state.stockBuildId -eq $buildId) {
+        # One of our mods' builds whose install record was not saved: the saved original is still right
+        # for this game build, so carry on as if it were ours (it gets rebuilt or the original goes back).
+        Write-Host 'Installed script file is a mod build without an install record; continuing from the saved original.'
+    }
     else {
         if (Has-Mod $live) { throw 'The installed script file is a modded file this installer did not make. Run RESTORE.cmd of the mod that made it (or Steam > Verify integrity of game files), then try again.' }
         if ($buildId -ne 'unknown' -and $state.stockBuildId -eq $buildId) {

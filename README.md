@@ -27,6 +27,14 @@ To uninstall, run `RESTORE.cmd`. Your kept ghosts and settings stay; `DELETE-DAT
 
 If anything goes wrong, you can always get the normal game back with Steam: right-click VHOLUME > Properties > Installed Files > Verify integrity of game files. That puts the game's own files back (your ghosts and settings are not touched).
 
+## How it works
+
+GhostView is internal: it runs inside the game as a script, the same way the game's own features do. There's no injector, DLL or program running next to the game.
+
+VHOLUME is built with a scripting language it compiles itself. The installer puts GhostView's script files in the game's `Script` folder, lets the game compile them once, adds the result to the game's compiled script file, then removes its files again. A copy of the original file is kept so `RESTORE.cmd` can put it back exactly.
+
+That means it uses the game's own ghost viewer, timeline and controls instead of copying them. The installer only touches its own files: if another mod has files there, it leaves them alone, and if something else has changed the game's script file, it stops without changing anything.
+
 ## Game updated?
 
 Run `UPDATE.cmd`. If that doesn't fix it, check [releases](https://github.com/juiceybgg/GhostView/releases) for a new version.

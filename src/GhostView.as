@@ -1631,6 +1631,8 @@ class UGvSubsystem : UScriptWorldSubsystem
         NameB = bTwo ? Ghosts[B].Who + "   " + TimeText(Ghosts[B].Time) : "";
         UGhostReplaySubsystem GS = GetGhostReplaySubsystem();
         FString Lead = (bTwo && LenB > LenA) ? PathB : PathA;
+        WatchLead = Lead;
+        Retries = 0;
         if (GS == nullptr || !GS.ForceLoadGhostSlot(Lead, "", 0))
             return;
         SetPicker(false);
@@ -1644,6 +1646,9 @@ class UGvSubsystem : UScriptWorldSubsystem
         APlayerController PC = Gameplay::GetPlayerController(0);
         Screen = Cast<UGvScreen>(WidgetBlueprint::CreateWidget(TSubclassOf<UUserWidget>(UGvScreen::StaticClass()), PC));
         Screen.Build(RL, RR, bTwo, Opt.bFill);
+        Screen.PicL.SetVisibility(ESlateVisibility::Hidden);     // shown once the ghost clock runs
+        Screen.PicR.SetVisibility(ESlateVisibility::Hidden);
+        bMoving = false;
         Screen.AddToViewport(-100);      // under the game's HUD: its ghost timeline and text draw on top
         bPaused = false;
         Speed = 1;
@@ -1666,6 +1671,10 @@ class UGvSubsystem : UScriptWorldSubsystem
     }
 
     float64 WatchStart = 0;
+    FString WatchLead;
+    int Retries = 0;
+    float64 PovSince = 0;
+    bool bMoving = false;
     bool bRestarted = false;
     float64 NextPovTry = 0;
     float64 AtEndSince = -1;
@@ -1788,7 +1797,11 @@ class UGvSubsystem : UScriptWorldSubsystem
             NextPovTry = Now + 0.4;
             GI.GhostSeePOV(Now - WatchStart < 2.5 ? 0 : -1);
             if (GI.IsInGhostReplayPOV())
+            {
                 bPov = true;
+                PovSince = Now;
+                bMoving = false;
+            }
             else if (Now - WatchStart > 6)
                 StopWatch(false);
             return;
@@ -1809,6 +1822,36 @@ class UGvSubsystem : UScriptWorldSubsystem
         Screen.SetVisibility(ESlateVisibility::HitTestInvisible);
         // The game's ghost clock drives both halves (timeline, pause, rewind, precision mode are the game's).
         Clock = GI.GetGhostPOVCurrentTime();
+        // Pictures stay black until the game's ghost clock is running (no flash of the start spot). If it does
+        // not start, load the ghost again and retry; after two retries go back to the list instead of hanging.
+        if (!bMoving)
+        {
+            if (Clock > 0.01)
+            {
+                bMoving = true;
+                Screen.PicL.SetVisibility(ESlateVisibility::HitTestInvisible);
+                Screen.PicR.SetVisibility(ESlateVisibility::HitTestInvisible);
+            }
+            else
+            {
+                Screen.PicL.SetVisibility(ESlateVisibility::Hidden);
+                Screen.PicR.SetVisibility(ESlateVisibility::Hidden);
+                if (Now - PovSince > 2.5)
+                {
+                    GI.StopGhostPOV(false);
+                    bPov = false;
+                    Retries++;
+                    if (Retries > 2 || !GS.ForceLoadGhostSlot(WatchLead, "", 0))
+                    {
+                        StopWatch(false);
+                        return;
+                    }
+                    bRestarted = false;
+                    WatchStart = Now;
+                }
+                return;
+            }
+        }
         ClockA = Clock;
         ClockB = Clock;
         float64 Total = GI.GetGhostPOVTotalDuration();

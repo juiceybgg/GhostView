@@ -34,6 +34,11 @@ class UGhostReplaySubsystem : UScriptWorldSubsystem
     }
 
     UFUNCTION()
+    void ClearAllReplays()
+    {
+    }
+
+    UFUNCTION()
     void RestartAllReplays(bool bAutoPlay)
     {
     }

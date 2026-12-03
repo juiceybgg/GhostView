@@ -1633,7 +1633,12 @@ class UGvSubsystem : UScriptWorldSubsystem
         FString Lead = (bTwo && LenB > LenA) ? PathB : PathA;
         WatchLead = Lead;
         Retries = 0;
-        if (GS == nullptr || !GS.ForceLoadGhostSlot(Lead, "", 0))
+        if (GS == nullptr)
+            return;
+        // Empty the game's ghost slots first: a ghost already loaded there (e.g. one opened from the leaderboard)
+        // can win the slot, and the viewer would then sit on that one with its clock not running.
+        GS.ClearAllReplays();
+        if (!GS.ForceLoadGhostSlot(Lead, "", 0))
             return;
         SetPicker(false);
         // Whole view: each picture is 16:9 like the game's own view. Fill: each half is tall and cropped.
@@ -1841,6 +1846,8 @@ class UGvSubsystem : UScriptWorldSubsystem
                     GI.StopGhostPOV(false);
                     bPov = false;
                     Retries++;
+                    if (Retries <= 2)
+                        GS.ClearAllReplays();
                     if (Retries > 2 || !GS.ForceLoadGhostSlot(WatchLead, "", 0))
                     {
                         StopWatch(false);

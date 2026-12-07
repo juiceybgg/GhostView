@@ -27,7 +27,7 @@ This is a beta. It works for me, but there may still be issues. If something bre
 
 To uninstall, run `RESTORE.cmd`. Your kept ghosts and settings stay; `DELETE-DATA.cmd` removes them too.
 
-Already have an older version installed? Run `RESTORE.cmd` from the old folder first, then `INSTALL.cmd` from the new one. Your kept ghosts and settings stay.
+Updating from an older version: just run `INSTALL.cmd` from the new download. Your kept ghosts and settings stay.
 
 If anything goes wrong, you can always get the normal game back with Steam: right-click VHOLUME > Properties > Installed Files > Verify integrity of game files. That puts the game's own files back (your ghosts and settings are not touched).
 

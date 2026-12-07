@@ -21,6 +21,8 @@ This is a beta. It works for me, but there may still be issues. If something bre
 
 ## Install
 
+Want this together with my other mods? Use the [VHOLUME Mod Loader](https://github.com/juiceybgg/VHOLUME-Mod-Loader): it installs, updates and removes them for you.
+
 1. Unzip it somewhere like your Desktop (not the game folder).
 2. Close VHOLUME and run `INSTALL.cmd`.
 3. The game starts when it's done. Press F5 in a level.

@@ -52,4 +52,20 @@ class UNewVholumeGameInstance : UVholumeGameInstance
 
     UFUNCTION()
     float64 GetGhostPOVTotalDuration() const { return 0; }
+
+    // Remote player POV (the game's own spectate camera; local only).
+    UFUNCTION()
+    void SpectateRemotePlayer(ANewParkourCharacter Target) {}
+
+    UFUNCTION()
+    void StopSpectatorPOV(bool bFlowStart) {}
+
+    // Ends the game's campaign (full-game) run, if one is armed.
+    UFUNCTION()
+    void ResetCampaignRun() {}
+
+    // Lobby (host): the name shown in the lobby browser.
+    UFUNCTION()
+    void SetLobbyDisplayName(FString NewName) {}
+
 }

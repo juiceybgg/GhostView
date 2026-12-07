@@ -1,11 +1,15 @@
-# VHOLUME mod installer (shared by all mods; every mod folder carries an identical copy).
+﻿# VHOLUME mod installer (shared by all mods; every mod folder carries an identical copy).
 #   Install : add this mod, then rebuild the game's script file with every installed mod compiled together.
 #   Remove  : take this mod out, rebuild with the others (or put the original file back if none are left).
 #   Check   : build + verify with this mod added, but leave the game exactly as it was (use after a game update).
 #   Auto    : Install only if the game updated or this mod is missing; otherwise says "up to date".
 # Shared state lives in %LOCALAPPDATA%\VHOLUME-Mods: one copy of the game's original script cache, a copy of each installed
 # mod's source (so a rebuild can include it), and the build log. Each mod folder has its own mod.json (name + main class).
-param([ValidateSet('Install', 'Remove', 'Check', 'Auto')][string]$Action = 'Install', [switch]$StartGame)
+param([ValidateSet('Install', 'Remove', 'Check', 'Auto', 'Reset')][string]$Action = 'Install', [switch]$StartGame,
+      # what to do with a game file another mod changed (#32): Ask (the player picks), Original, Cancel
+      [ValidateSet('Ask', 'Original', 'Cancel')][string]$IfModified = 'Ask',
+      # on removing the last mod, if a file was kept from before (#32): Ask, Restore (put it back), Keep (clean original)
+      [ValidateSet('Ask', 'Restore', 'Keep')][string]$Previous = 'Ask')
 $ErrorActionPreference = 'Stop'
 $rel       = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 . "$PSScriptRoot\Common.ps1"
@@ -39,9 +43,17 @@ function Backup-File([string]$Path, [string]$Why) {
     Copy-Item $Path $d -Force
     Write-Host "Backed up $(Split-Path $Path -Leaf) to $d"
 }
+# Stand-in file A covers B when every code line of B (trimmed, comments and blank lines left out) is also in A.
+function Stub-Lines([string]$p) { Get-Content $p | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('//') } }
+function Stub-Covers([string]$a, [string]$b) {
+    $set = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+    foreach ($l in (Stub-Lines $a)) { [void]$set.Add($l) }
+    foreach ($l in (Stub-Lines $b)) { if (-not $set.Contains($l)) { return $false } }
+    $true
+}
 # Main classes of every mod we know about (the registry plus this one): finding any of them means "a mod is installed".
 function Known-Classes {
-    $c = @('UShufflePercentSubsystem', [string]$meta.cls)
+    $c = @('UShufflePercentSubsystem', 'UGvSubsystem', 'UPartyPlaySubsystem', 'URankedSubsystem', [string]$meta.cls)   # public mods; private ones are always registered
     foreach ($d in (Get-ChildItem $modsDir -Directory -ErrorAction SilentlyContinue)) {
         if (Test-Path "$($d.FullName)\mod.json") { $c += [string]((Get-Content "$($d.FullName)\mod.json" -Raw | ConvertFrom-Json).cls) }
     }
@@ -51,6 +63,82 @@ function Has-Mod($p) {
     $t = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($p))
     foreach ($c in (Known-Classes)) { if ($c -and $t.Contains($c)) { return $true } }
     $false
+}
+
+# Is this really the game's original script file? (#31) Another mod may already have changed it: InfiniRace
+# patches the whole file in place, and other mods could too. Refuse if another known mod's code is in it, or if
+# it is not the original SHA-256 we know for this Steam build. Only then may it be saved as the original.
+function Known-Stock([string]$b) {
+    switch ($b) {
+        '26877153' { return '0172A3A8ED284EDDBFD82505B4B36566012A5D8E2B70FA557DD859D13A5B666D' }
+        '27187938' { return '3C0AF25115F0D555BCDE0D806894FC5DBBAC073FB049EF5BC2C10E6B38A7EDA4' }
+    }
+    ''
+}
+# (#34) Small .cmd files the mods' menus can start (the game finds them in its own Saved folder):
+# Remove-<Mod>.cmd takes that mod out, Reset-Game.cmd takes all of ours out. Both wait for VHOLUME to close first.
+$launchDir = Join-Path $env:LOCALAPPDATA 'VHOLUME\Saved\VHOLUME-Mods'
+function Write-Launcher([string]$file, [string]$title, [string]$cmdArgs) {
+    New-Item -ItemType Directory -Force $launchDir | Out-Null
+    $c = "@echo off`r`ntitle $title`r`necho Waiting for VHOLUME to close...`r`n:wait`r`n" +
+         "tasklist /FI ""IMAGENAME eq VHOLUME-Win64-Shipping.exe"" | find /I ""VHOLUME-Win64"" >nul && (timeout /t 1 >nul & goto wait)`r`n" +
+         "powershell -NoProfile -ExecutionPolicy Bypass -File ""$rel\scripts\Build.ps1"" $cmdArgs`r`npause`r`n"
+    Set-Content (Join-Path $launchDir $file) $c -Encoding ASCII
+}
+function Update-Launchers {
+    if ((Registered-Names) -contains $ModName) { Write-Launcher "Remove-$ModName.cmd" "Removing $ModName" '-Action Remove' }
+    else { Remove-Item (Join-Path $launchDir "Remove-$ModName.cmd") -Force -ErrorAction SilentlyContinue }
+    if ((Registered-Names).Count) { Write-Launcher 'Reset-Game.cmd' 'Resetting VHOLUME to the original game' '-Action Reset' }
+    else { Remove-Item (Join-Path $launchDir 'Reset-Game.cmd') -Force -ErrorAction SilentlyContinue }
+}
+function Foreign-Name([string]$p) {
+    $t = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($p))
+    foreach ($m in @(, @('InfiniRace', 'UInfiniRaceBootSubsystem'))) {   # one row per known mod: name, a class it adds
+        if ($t.Contains($m[1])) { return $m[0] }
+    }
+    ''
+}
+# The file is not the original (#32): explain, and let the player keep it for later and continue from the
+# original (Steam's own verify puts it back), or cancel. The kept file can come back on RESTORE.
+# $Saved: our own saved copy of the original for this build (then no Steam verify is needed).
+function Resolve-Original([string]$p, [string]$b, [string]$Saved = '') {
+    $foreign = Foreign-Name $p
+    $k = Known-Stock $b
+    if (-not $k -and $Saved) { $k = Sha $Saved }
+    $sha = Sha $p
+    if (-not $foreign -and (-not $k -or $sha -eq $k)) { return }
+    $what = if ($foreign) { "$foreign is installed" } else { 'The game''s script file has been changed (probably by another mod)' }
+    Write-Host ''
+    Write-Host "$what." -ForegroundColor Yellow
+    Write-Host 'Our mods are built on the game''s original script file, so they cannot be added on top of it.'
+    Write-Host '  1  Keep a copy of the current file, get the original back from Steam, then install.'
+    Write-Host '     RESTORE.cmd (when no mods of ours are left) asks whether to put the kept file back.'
+    Write-Host '  2  Cancel. Nothing is changed.'
+    $c = switch ($IfModified) { 'Original' { '1' } 'Cancel' { '2' } default { (Read-Host 'Type 1 or 2 and press Enter').Trim() } }
+    if ($c -ne '1') { throw 'Cancelled. Nothing was changed.' }
+    $prev = "$kit\previous"
+    New-Item -ItemType Directory -Force $prev | Out-Null
+    Copy-Item $p "$prev\PrecompiledScript.Cache" -Force
+    Set-Content "$prev\info.txt" "$what`r`nSteam build $b`r`nSHA-256 $sha`r`nKept $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
+    Write-Host "Kept a copy in $prev"
+    if ($Saved) {
+        Copy-Item $Saved $p -Force
+        Write-Host 'The original file is back (from the copy saved at our first install).'
+        return
+    }
+    Get-SteamOriginal $p $k $sha
+}
+# Steam's own "verify integrity" puts the game's original file back; wait for it (max 10 minutes).
+function Get-SteamOriginal([string]$p, [string]$k, [string]$old) {
+    Write-Host 'Asking Steam to verify VHOLUME (that puts the original file back). Leave Steam open...'
+    Start-Process 'steam://validate/4131730'
+    $deadline = (Get-Date).AddMinutes(10)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep 3
+        $now = Sha $p
+        if (($k -and $now -eq $k) -or (-not $k -and $now -ne $old -and -not (Foreign-Name $p) -and -not (Has-Mod $p))) { Write-Host 'The original file is back.'; return }
+    }
+    throw 'Steam did not put the original file back within 10 minutes. Run Steam > VHOLUME > Properties > Installed Files > Verify integrity of game files, then run this again.'
 }
 # One entry per mod to build: this mod from its own folder, the others from their saved copies.
 function Mod-Entry([string]$name, [string]$dir) {
@@ -91,7 +179,12 @@ try {
 
     # ---- 1. Which original (stock) cache are we building against? -----------------------------
     if (-not (Test-Path $stock) -or -not (Test-Path $stateFile)) {
-        if (Has-Mod $live) { throw 'The game''s script cache is already modded by something this installer does not know. In Steam: right-click VHOLUME > Properties > Installed Files > Verify integrity of game files, then run this again.' }
+        if (Has-Mod $live) {
+            # one of our own mods from an older installer (no saved original yet): nothing to keep
+            Write-Host 'An earlier install of one of our mods is in the game file (older installer). Getting the original back first.'
+            Get-SteamOriginal $live (Known-Stock $buildId) (Sha $live)
+        }
+        Resolve-Original $live $buildId
         Backup-File $live 'original'
         Copy-Item $live $stock -Force
         Save-State ([pscustomobject]@{ stockSha = (Sha $stock); stockBuildId = $buildId; mergedSha = ''; installedBuildId = ''; mods = @() })
@@ -115,9 +208,14 @@ try {
     else {
         if (Has-Mod $live) { throw 'The installed script file is a modded file this installer did not make. Run RESTORE.cmd of the mod that made it (or Steam > Verify integrity of game files), then try again.' }
         if ($buildId -ne 'unknown' -and $state.stockBuildId -eq $buildId) {
+            # (#32) same game build, file changed by something else (another mod): offer to keep it and go
+            # back to the original we saved. Only continues once the live file is that original again.
             Backup-File $live 'changed-by-other'
-            throw 'The game''s script file was changed by something else (the game itself has not updated). A backup copy was saved and nothing was touched. If another mod replaces that file it cannot share it - remove that mod or run Steam > Verify integrity, then try again.'
+            Resolve-Original $live $buildId $stock
+            $liveSha = Sha $live
         }
+        else {
+        Resolve-Original $live $buildId
         New-Item -ItemType Directory -Force "$stockDir\old" | Out-Null
         Copy-Item $stock ("$stockDir\old\PrecompiledScript." + $state.stockSha.Substring(0, 8) + '.Cache') -Force
         Copy-Item $live $stock -Force
@@ -125,12 +223,28 @@ try {
         $state.stockSha = $liveSha; $state.stockBuildId = $buildId; $state.mergedSha = ''; $state.installedBuildId = ''
         Save-State $state
         $updated = $true
+        }
     }
     $installedNow = $state.mergedSha -and ((Sha $live) -eq $state.mergedSha)
     $registered = Registered-Names
     Write-Host "Steam build $buildId | original $($state.stockSha.Substring(0, 8)) | mods installed: $(if ($registered.Count) { $registered -join ', ' } else { 'none' }) | last built on: $($state.installedBuildId)"
 
     $isReg = $registered -contains $ModName
+    if ($Action -eq 'Reset') {
+        # (#34) every mod of ours out, the original game file back (the saved copy; Steam's verify if it is missing)
+        $touched = $true
+        if (Test-Path $stock) { Copy-Item $stock $live -Force } else { Get-SteamOriginal $live (Known-Stock $buildId) (Sha $live) }
+        foreach ($d in (Get-ChildItem $modsDir -Directory -ErrorAction SilentlyContinue)) {
+            Remove-Item (Join-Path $launchDir "Remove-$($d.Name).cmd") -Force -ErrorAction SilentlyContinue
+            Remove-Item $d.FullName -Recurse -Force
+        }
+        Remove-Item (Join-Path $launchDir 'Reset-Game.cmd') -Force -ErrorAction SilentlyContinue
+        $state.mergedSha = ''; $state.installedBuildId = ''; Save-State $state
+        $result = 'RESET'
+        Write-Host "`nAll our mods are removed. The original game script file is back."
+        if (Test-Path "$kit\previous\PrecompiledScript.Cache") { Write-Host "A file from before our first install (another mod) is kept in $kit\previous." }
+        return
+    }
     if ($Action -eq 'Auto') {
         if ($installedNow -and $isReg -and $state.installedBuildId -eq $buildId -and -not $updated) { Write-Host 'Up to date - nothing to do.'; $result = 'UP TO DATE'; return }
         Write-Host 'Rebuilding for the current game build...'
@@ -165,7 +279,12 @@ try {
                 $relPath = $f.FullName.Substring($m.Stubs.Length + 1)
                 $dest = "$union\$relPath"
                 if (Test-Path $dest) {
-                    if ((Sha $dest) -ne (Sha $f.FullName)) { throw "$($owner[$relPath]) and $($m.Name) both declare Script\$relPath but differently. Update both mods to the same version." }
+                    if ((Sha $dest) -ne (Sha $f.FullName)) {
+                        # Stand-ins only add declarations: an older mod's copy is a subset of a newer one. Keep the bigger
+                        # copy when one contains every line of the other; refuse only real conflicts.
+                        if (Stub-Covers $f.FullName $dest) { Copy-Item $f.FullName $dest -Force; $owner[$relPath] = $m.Name }
+                        elseif (-not (Stub-Covers $dest $f.FullName)) { throw "$($owner[$relPath]) and $($m.Name) both declare Script\$relPath but differently. Update both mods to the same version." }
+                    }
                     continue
                 }
                 New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
@@ -251,6 +370,7 @@ try {
     else {
         if ($Action -eq 'Install') { Register-Mod }
         else { Remove-Item "$modsDir\$ModName" -Recurse -Force -ErrorAction SilentlyContinue }
+        Update-Launchers
         $state.mergedSha = $newMerged
         $state.installedBuildId = $(if ($newMerged) { $buildId } else { '' })
         $state.mods = @(Registered-Names)
@@ -266,6 +386,25 @@ try {
             $result = 'REMOVED'
             $left = @(Registered-Names)
             Write-Host "`nRemoved $ModName. $(if ($left.Count) { 'Still installed: ' + ($left -join ', ') } else { 'The original game script file is back.' })"
+            $kept = "$kit\previous\PrecompiledScript.Cache"
+            if (-not $left.Count -and (Test-Path $kept)) {
+                # (#32) a file kept from before our first install (another mod's build)
+                Write-Host ''
+                Write-Host 'Before our mods were installed your game had a different script file (another mod):' -ForegroundColor Yellow
+                Get-Content "$kit\previous\info.txt" -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object { Write-Host "  $_" }
+                Write-Host '  1  Put that file back (your other mod returns, as it was before).'
+                Write-Host '  2  Keep the clean original game file.'
+                $c = switch ($Previous) { 'Restore' { '1' } 'Keep' { '2' } default { (Read-Host 'Type 1 or 2 and press Enter').Trim() } }
+                if ($c -eq '1') {
+                    if ((Get-Item $kept).Length -lt 1000000) { throw 'The kept file looks damaged; the clean original stays.' }
+                    Copy-Item $kept $live -Force
+                    Remove-Item "$kit\previous" -Recurse -Force
+                    # our saved original no longer describes the live file: start fresh next time
+                    Remove-Item $stateFile -Force -ErrorAction SilentlyContinue
+                    Write-Host 'Your previous file is back.'
+                }
+                else { Write-Host "Kept the clean original. The old file stays in $kit\previous if you want it later." }
+            }
         }
     }
 }

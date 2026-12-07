@@ -2,11 +2,13 @@
 
 A VHOLUME mod to keep leaderboard ghosts and watch two of them side by side.
 
-[Download 1.0.3](https://github.com/juiceybgg/GhostView/releases/download/v1.0.3/GhostView-1.0.3.zip)
+[Download 1.0.4](https://github.com/juiceybgg/GhostView/releases/download/v1.0.4/GhostView-1.0.4.zip)
 
-For VHOLUME Steam build 26877153, Windows.
+[Watch the video](https://www.youtube.com/watch?v=wmOX39o_W3o) (install, what it does, uninstall).
 
-This is a beta. It works for me, but there may still be issues. If something breaks, open an issue and say what you did.
+For VHOLUME Steam build 27187938, Windows.
+
+This is a beta. It works for me, but there may still be issues. If something breaks, open an issue and say what you did. What changed in each version: [CHANGELOG](CHANGELOG.md). Known issues: [issues](https://github.com/juiceybgg/GhostView/issues).
 
 ## What it does
 
@@ -26,6 +28,14 @@ This is a beta. It works for me, but there may still be issues. If something bre
 To uninstall, run `RESTORE.cmd`. Your kept ghosts and settings stay; `DELETE-DATA.cmd` removes them too.
 
 If anything goes wrong, you can always get the normal game back with Steam: right-click VHOLUME > Properties > Installed Files > Verify integrity of game files. That puts the game's own files back (your ghosts and settings are not touched).
+
+## How it works
+
+GhostView is internal: it runs inside the game as a script, the same way the game's own features do. There's no injector, DLL or program running next to the game.
+
+VHOLUME is built with a scripting language it compiles itself. The installer puts GhostView's script files in the game's `Script` folder, lets the game compile them once, adds the result to the game's compiled script file, then removes its files again. A copy of the original file is kept so `RESTORE.cmd` can put it back exactly.
+
+That means it uses the game's own ghost viewer, timeline and controls instead of copying them. The installer only touches its own files: if another mod has files there, it leaves them alone, and if something else has changed the game's script file, it stops without changing anything.
 
 ## Game updated?
 

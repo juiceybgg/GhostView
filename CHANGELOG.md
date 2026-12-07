@@ -2,7 +2,9 @@
 
 Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); the releases page only keeps the latest download.
 
-## Unreleased
+## 1.0.4 (2026-12-07)
+
+- Works with the 2026-12-07 VHOLUME update.
 
 - Fixed: the installer could take a game file changed by another mod (for example InfiniRace) for the original (#8). It now tells you, and lets you keep that file and continue from the original game file (Steam verifies it for you), or cancel. When you later run RESTORE it asks whether to put your old file back, so your other mod comes back as it was.
 - The installer now also works alongside Shuffle% and Party Play installed separately: each install adds to the others.

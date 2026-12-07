@@ -22,4 +22,8 @@ class ANewParkourCharacter : ACharacter
     // spawn; a mod can set it back on. Plain UPROPERTY bool, same flags as the real one.
     UPROPERTY()
     bool RobertaMode;
+
+    // Chat from this player (client -> host -> everyone). VHOLUME Ranked: a player's own record at match start.
+    UFUNCTION()
+    void SendChatMessage(FString Message, EChatMessageType Type, FString BubbleOverride) {}
 }

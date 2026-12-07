@@ -63,4 +63,9 @@ class UNewVholumeGameInstance : UVholumeGameInstance
     // Ends the game's campaign (full-game) run, if one is armed.
     UFUNCTION()
     void ResetCampaignRun() {}
+
+    // Lobby (host): the name shown in the lobby browser.
+    UFUNCTION()
+    void SetLobbyDisplayName(FString NewName) {}
+
 }

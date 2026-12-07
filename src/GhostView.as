@@ -1017,24 +1017,45 @@ class UGvSubsystem : UScriptWorldSubsystem
             KeptKeys.Add("-");
         }
         TArray<FString> Down = GS.FindAllJsonFilesRecursive(GS.GetDownloadedGhostDirectory());
+        // Each file is read once and remembered: this runs again and again while a menu is open, and loading
+        // every downloaded ghost each time made the menus slow. At most one new file is read per call.
+        bool bLoadedOne = false;
         for (int f = 0; f < Down.Num(); f++)
         {
-            FGhostReplayData G;
-            FString R = "";
-            FString E = "";
-            if (!GS.LoadReplayFromFile(Down[f], G, R, E))
-                continue;
-            if (G.Metadata.LevelName != Map || G.Frames.Num() < 2 || KeptKeys.Contains(KeyOf(G, Down[f])))
+            int At = DownPaths.FindIndex(Down[f]);
+            if (At < 0)
+            {
+                if (bLoadedOne)
+                {
+                    NextKeepScan = 0;       // the rest on the next frames
+                    continue;
+                }
+                bLoadedOne = true;
+                FGhostReplayData G;
+                FString R = "";
+                FString E = "";
+                bool bUsable = GS.LoadReplayFromFile(Down[f], G, R, E) && G.Metadata.LevelName == Map && G.Frames.Num() >= 2;
+                DownPaths.Add(Down[f]);
+                DownKeys.Add(bUsable ? KeyOf(G, Down[f]) : "");
+                DownTimes.Add(bUsable ? GhostSeconds(G) : 0.0);
+                At = DownPaths.Num() - 1;
+            }
+            if (DownKeys[At].Len() == 0 || KeptKeys.Contains(DownKeys[At]))
                 continue;
             KeepPath = Down[f];
             if (Keep != nullptr)
             {
-                FString T = TimeText(GhostSeconds(G));
+                FString T = TimeText(DownTimes[At]);
                 Keep.Set(Keep.Label, f"keep ghost   {T}", FLinearColor(1, 1, 1, 0.4));
             }
             return;
         }
     }
+
+    // Downloaded ghost files already read: path, ghost key ("" = not usable on this map), time.
+    TArray<FString> DownPaths;
+    TArray<FString> DownKeys;
+    TArray<float64> DownTimes;
 
     UFUNCTION()
     void OnKeep()
@@ -1103,6 +1124,11 @@ class UGvSubsystem : UScriptWorldSubsystem
         bPickerOpen = bOpen;
         if (!bOpen)
             SetOptions(false);
+        if (!bOpen && bSlotUsed)
+        {
+            bSlotUsed = false;
+            GiveSlotBack();
+        }
         if (bOpen)
         {
             ScanGhosts();
@@ -1755,6 +1781,7 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     void StartWatch()
     {
+        bSlotUsed = false;      // starting a watch closes the list: that must not empty the slot again
         int A = IndexOf(PathA);
         int B = IndexOf(PathB);
         if (A < 0 || B < 0)
@@ -1880,6 +1907,19 @@ class UGvSubsystem : UScriptWorldSubsystem
         return C;
     }
 
+    bool bSlotUsed = false;
+
+    // Take our ghost out of the game's slot and let the game put your own best ghost back, the way it fills the
+    // slot itself. Left there, our ghost stops the game loading the next one picked from the leaderboard.
+    void GiveSlotBack()
+    {
+        UGhostReplaySubsystem GS = GetGhostReplaySubsystem();
+        if (GS == nullptr)
+            return;
+        GS.ResetAllReplaySlots(true, true);     // true, true: keep the downloaded ghost files
+        GS.QueueBestLocalGhostForCurrentLevel(0);
+    }
+
     // bFinished: both ghosts reached the end -> back to the start of the level (unless the setting says
     // stay) and the list opens again with the same picks, not watching yet.
     void StopWatch(bool bFinished)
@@ -1895,9 +1935,13 @@ class UGvSubsystem : UScriptWorldSubsystem
         CamL = nullptr;
         CamR = nullptr;
         UNewVholumeGameInstance GI = Cast<UNewVholumeGameInstance>(Gameplay::GetGameInstance());
+        // true = leave the viewer the way the game does itself, so it puts its own screen back (with false the
+        // game's buttons and text could stay missing).
         if (GI != nullptr && GI.IsInGhostReplayPOV())
-            GI.StopGhostPOV(false);
+            GI.StopGhostPOV(true);
         bPov = false;
+        GiveSlotBack();
+        bSlotUsed = true;       // done once more when the list is closed
         if (bFinished)
         {
             ANewParkourCharacter P = Cast<ANewParkourCharacter>(Gameplay::GetPlayerPawn(0));

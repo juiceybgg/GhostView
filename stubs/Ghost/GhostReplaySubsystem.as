@@ -38,6 +38,16 @@ class UGhostReplaySubsystem : UScriptWorldSubsystem
     {
     }
 
+    void ResetAllReplaySlots(bool bDestroyActiveInstances, bool bPreserveDownloadedFiles = false)
+    {
+    }
+
+    UFUNCTION()
+    bool QueueBestLocalGhostForCurrentLevel(int SlotIndex = 0)
+    {
+        return false;
+    }
+
     UFUNCTION()
     void RestartAllReplays(bool bAutoPlay)
     {

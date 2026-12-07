@@ -1,4 +1,6 @@
 {
   "name": "GhostView",
-  "cls": "UGvSubsystem"
+  "cls": "UGvSubsystem",
+  "title": "GhostView",
+  "about": "Keep leaderboard ghosts, watch two side by side"
 }

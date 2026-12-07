@@ -2,7 +2,7 @@
 
 A VHOLUME mod to keep leaderboard ghosts and watch two of them side by side.
 
-[Download 1.0.4](https://github.com/juiceybgg/GhostView/releases/download/v1.0.4/GhostView-1.0.4.zip)
+[Download 1.0.5](https://github.com/juiceybgg/GhostView/releases/download/v1.0.5/GhostView-1.0.5.zip)
 
 [Watch the video](https://www.youtube.com/watch?v=wmOX39o_W3o) (install, what it does, uninstall).
 
@@ -21,11 +21,15 @@ This is a beta. It works for me, but there may still be issues. If something bre
 
 ## Install
 
+Want this together with my other mods? Use the [VHOLUME Mod Loader](https://github.com/juiceybgg/VHOLUME-Mod-Loader): it installs, updates and removes them for you.
+
 1. Unzip it somewhere like your Desktop (not the game folder).
 2. Close VHOLUME and run `INSTALL.cmd`.
 3. The game starts when it's done. Press F5 in a level.
 
 To uninstall, run `RESTORE.cmd`. Your kept ghosts and settings stay; `DELETE-DATA.cmd` removes them too.
+
+Updating from an older version: just run `INSTALL.cmd` from the new download. Your kept ghosts and settings stay.
 
 If anything goes wrong, you can always get the normal game back with Steam: right-click VHOLUME > Properties > Installed Files > Verify integrity of game files. That puts the game's own files back (your ghosts and settings are not touched).
 

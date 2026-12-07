@@ -4,6 +4,7 @@ Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Eve
 
 ## 1.0.5 (2026-12-07)
 
+- Download re-uploaded: INSTALL.cmd now says which version you are installing, which you have and which is newest, and can fetch the newest one for you.
 - Fixed: after watching two ghosts, leaderboard ghosts could stop loading and in-game buttons and text could go missing (#10). After a watch your own best ghost is back, as normal.
 - Fixed: the leaderboard and menus could get slow once ghosts had been downloaded.
 

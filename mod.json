@@ -2,5 +2,6 @@
   "name": "GhostView",
   "cls": "UGvSubsystem",
   "title": "GhostView",
-  "about": "Keep leaderboard ghosts, watch two side by side"
+  "about": "Keep leaderboard ghosts, watch two side by side",
+  "repo": "juiceybgg/GhostView"
 }

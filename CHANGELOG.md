@@ -1,6 +1,6 @@
 # Changelog
 
-Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); the releases page only keeps the latest download.
+Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
 
 ## 1.0.5 (2026-12-07)
 

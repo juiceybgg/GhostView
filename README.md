@@ -27,6 +27,8 @@ Want this together with my other mods? Use the [VHOLUME Mod Loader](https://gith
 2. Close VHOLUME and run `INSTALL.cmd`.
 3. The game starts when it's done. Press F5 in a level.
 
+Python is used for one install step. If your PC does not have it, the installer asks before downloading a portable copy.
+
 To uninstall, run `RESTORE.cmd`. Your kept ghosts and settings stay; `DELETE-DATA.cmd` removes them too.
 
 Updating from an older version: just run `INSTALL.cmd` from the new download. Your kept ghosts and settings stay.
@@ -44,6 +46,26 @@ That means it uses the game's own ghost viewer, timeline and controls instead of
 ## Game updated?
 
 Run `UPDATE.cmd`. If that doesn't fix it, check [releases](https://github.com/juiceybgg/GhostView/releases) for a new version.
+
+<details>
+<summary>No new version yet? Go back to the matching game version</summary>
+
+1. Press Win+R, enter `steam://open/console`.
+2. Run the command for your GhostView version from the table and wait for *Depot download complete*. The download lands in `steamapps\content\app_4131730\depot_4131731` inside your Steam folder.
+3. Copy the downloaded files over your VHOLUME folder, then run `INSTALL.cmd`.
+
+Steam can update the game again later. Verify integrity of game files gets you back to the latest version.
+
+| GhostView | VHOLUME Steam build | Game updated | Steam console command for that game version |
+|---|---|---|---|
+| 1.0.5 | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
+| 1.0.4 | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
+| 1.0.3 | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
+| 1.0.2 | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
+| 1.0.1 | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
+| 1.0.0 | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
+
+</details>
 
 ## Notes
 

@@ -6,7 +6,7 @@ A VHOLUME mod to keep leaderboard ghosts and watch two of them side by side.
 
 [Watch the video](https://www.youtube.com/watch?v=wmOX39o_W3o) (install, what it does, uninstall).
 
-For VHOLUME Steam build 27187938, Windows.
+For VHOLUME Steam build <!-- build -->27187938<!-- /build -->, Windows. [Older versions](https://github.com/juiceybgg/GhostView/releases)
 
 This is a beta. It works for me, but there may still be issues. If something breaks, open an issue and say what you did. What changed in each version: [CHANGELOG](CHANGELOG.md). Known issues: [issues](https://github.com/juiceybgg/GhostView/issues).
 
@@ -56,14 +56,17 @@ Run `UPDATE.cmd`. If that doesn't fix it, check [releases](https://github.com/ju
 
 Steam can update the game again later. Verify integrity of game files gets you back to the latest version.
 
+<!-- versions -->
 | GhostView | VHOLUME Steam build | Game updated | Steam console command for that game version |
 |---|---|---|---|
-| 1.0.5 | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
-| 1.0.4 | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
-| 1.0.3 | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
-| 1.0.2 | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
-| 1.0.1 | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
-| 1.0.0 | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
+| [1.0.5](https://github.com/juiceybgg/GhostView/releases/tag/v1.0.5) | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
+| [1.0.4](https://github.com/juiceybgg/GhostView/releases/tag/v1.0.4) | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
+| [1.0.3](https://github.com/juiceybgg/GhostView/releases/tag/v1.0.3) | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
+| [1.0.2](https://github.com/juiceybgg/GhostView/releases/tag/v1.0.2) | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
+| [1.0.1](https://github.com/juiceybgg/GhostView/releases/tag/v1.0.1) | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
+| [1.0.0](https://github.com/juiceybgg/GhostView/releases/tag/v1.0.0) | 26877153 | 2026-11-25 | `download_depot 4131730 4131731 3802526547632874139` |
+
+<!-- /versions -->
 
 </details>
 

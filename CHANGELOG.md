@@ -1,9 +1,18 @@
 # Changelog
 
-Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); the releases page only keeps the latest download.
+Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
+
+## 1.1.0 (2026-12-10)
+
+- Watch one ghost: pick just one in the list and press Watch. It fills the screen with GhostView's own camera and field of view.
+- Workshop maps: your own ghost and ghosts from the leaderboard can now be listed and kept on workshop maps (the keep ghost button was missing there).
+- Cinematic mode (work in progress): a button in the list that hides everything on screen except the picture. Space, pause and the timeline work as normal. For one ghost the camera has a little movement (leans into sideways movement, wider view at speed, dip on a landing). There is no body, legs or sound yet, the ghost files do not store them.
+
+Known issues: speed readouts during Watch (#1), install record sometimes not saved (#6).
 
 ## 1.0.5 (2026-12-07)
 
+- Download re-uploaded: INSTALL.cmd now says which version you are installing, which you have and which is newest, and can fetch the newest one for you.
 - Fixed: after watching two ghosts, leaderboard ghosts could stop loading and in-game buttons and text could go missing (#10). After a watch your own best ghost is back, as normal.
 - Fixed: the leaderboard and menus could get slow once ghosts had been downloaded.
 

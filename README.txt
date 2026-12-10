@@ -1,6 +1,6 @@
 GhostView for VHOLUME
 
-Keep ghosts from the leaderboard and watch two of them side by side.
+Keep ghosts from the leaderboard and watch one, or two side by side.
 
 Install
   Close VHOLUME, then run INSTALL.cmd. It builds the mod with the game's own script compiler
@@ -9,8 +9,8 @@ Install
   Verify integrity of game files puts the normal game back (your ghosts and settings stay).
 
 Keeping a ghost
-  Open the leaderboard and load someone's ghost with the eye button. A small "keep ghost" button
-  appears under SHARE / IMPORT on the left. Click it and the ghost is saved to
+  Open the leaderboard and load someone's ghost with the eye button (your own ghost too). A small
+  "keep ghost" button appears under SHARE / IMPORT on the left. This works on workshop maps as well. Click it and the ghost is saved to
   %LOCALAPPDATA%\VHOLUME\Saved\GhostView\<map>\
   The game deletes downloaded ghosts the next time it starts, so keep the ones you want.
   You can also drop ghost files you got from someone else into that folder.
@@ -37,9 +37,16 @@ Watching
 
   F5 or Esc    back to the list
 
+Cinematic (button in the list, work in progress)
+  Cinematic: on shows just the picture: no names, times or help text, and no game HUD. Space, the arrow keys
+  and pause still work as normal; a thin timeline shows while it is paused. With one ghost the camera also
+  gets a little life: it leans into sideways movement, widens the view at speed and dips on a landing.
+  There is no body, legs or sound yet: the ghost files do not store them. It is only a moving camera for now.
+
 Settings (button in the list)
   Picture: whole view like the game, or cropped to fill the screen. Field of view.
   Which side the first ghost is on. Names and times on or off. Compare checkpoints shown or not.
+  Cinematic on or off, and its camera feel on or off.
 
   Theme: ten colour themes for the windows and labels. Reset all settings puts everything back.
 

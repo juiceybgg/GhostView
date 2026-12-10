@@ -17,6 +17,18 @@ class UGhostReplaySubsystem : UScriptWorldSubsystem
     }
 
     UFUNCTION()
+    FString GetSlotTargetLevelInternal(int SlotIndex) const
+    {
+        return "";
+    }
+
+    UFUNCTION()
+    FString GetRemoteGhostKeyForCurrentLevel()
+    {
+        return "";
+    }
+
+    UFUNCTION()
     bool ForceLoadGhostSlot(const FString& FilePath, const FString& TargetLevelOverride = "", int SlotIndex = 0)
     {
         return false;

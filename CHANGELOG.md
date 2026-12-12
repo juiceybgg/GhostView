@@ -1,6 +1,12 @@
-# Changelog
+﻿# Changelog
 
 Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
+
+## 1.1.1 (2026-12-12)
+
+- The ghost list and the keep button now show the exact time of a ghost (26.417), not a time rounded to the nearest 0.05 s (26.400). Ghosts you have already kept keep their rounded name; new ones get the exact time.
+
+Works on VHOLUME 1.0.1.359.
 
 ## 1.1.0 (2026-12-10)
 
@@ -47,3 +53,5 @@ Known issues: speed readouts during Watch (#1), install record sometimes not sav
 ## 1.0.0 (2026-12-03)
 
 First release: keep leaderboard ghosts, watch two side by side in the game's own ghost viewer, live compare, notes, settings and ten themes. The F5 list pauses the game.
+
+

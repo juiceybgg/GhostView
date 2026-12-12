@@ -663,6 +663,27 @@ class UGvSubsystem : UScriptWorldSubsystem
         return G.Frames.Num() > 0 ? G.Frames[G.Frames.Num() - 1].TimeSeconds : 0.0;
     }
 
+    // The ghost data only keeps the duration in 0.05 s steps (the game does not round-trip realTimeMs), but the game's
+    // own files and the copies we keep carry the exact time in the name: ..._<ms>.json.gz. Use that when it is within
+    // a sample or two of the duration (#86).
+    float64 GhostSecondsAt(FGhostReplayData& G, FString Path)
+    {
+        float64 Dur = GhostSeconds(G);
+        if (G.Metadata.RealTimeMilliseconds > 0)
+            return Dur;
+        int Base = Math::RoundToInt(Dur * 1000);
+        for (int d = 0; d <= 80; d++)
+        {
+            int Up = Base + d;
+            int Dn = Base - d;
+            if (Path.Contains(f"_{Up}.json"))
+                return Up / 1000.0;
+            if (Path.Contains(f"_{Dn}.json"))
+                return Dn / 1000.0;
+        }
+        return Dur;
+    }
+
     FString KeyOf(FGhostReplayData& G, FString Path)
     {
         return G.Metadata.RunId.Len() > 0 ? G.Metadata.RunId : Path;
@@ -729,7 +750,7 @@ class UGvSubsystem : UScriptWorldSubsystem
                 {
                     C.Kind = Kind == 3 ? 1 : Kind;
                     C.Who = Kind == 1 || Kind == 3 ? "You" : G.Metadata.PlayerName;
-                    C.Time = GhostSeconds(G);
+                    C.Time = GhostSecondsAt(G, File);
                     C.Key = KeyOf(G, File);
                 }
                 Seen.Add(C);
@@ -1090,7 +1111,7 @@ class UGvSubsystem : UScriptWorldSubsystem
                 bool bUsable = GS.LoadReplayFromFile(Down[f], G, R, E) && SameMap(GS, G) && G.Frames.Num() >= 2;
                 DownPaths.Add(Down[f]);
                 DownKeys.Add(bUsable ? KeyOf(G, Down[f]) : "");
-                DownTimes.Add(bUsable ? GhostSeconds(G) : 0.0);
+                DownTimes.Add(bUsable ? GhostSecondsAt(G, Down[f]) : 0.0);
                 At = DownPaths.Num() - 1;
             }
             if (DownKeys[At].Len() == 0 || KeptKeys.Contains(DownKeys[At]))
@@ -1158,7 +1179,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         FString Dir = KeptDir();
         GS.EnsureDirectoryExists(Dir);
         FString Who = G.Metadata.PlayerName.Replace(" ", "_").Replace("/", "_").Replace("\\", "_").Replace(":", "_").Replace("*", "_").Replace("?", "_");
-        int Ms = Math::RoundToInt(GhostSeconds(G) * 1000);
+        int Ms = Math::RoundToInt(GhostSecondsAt(G, Path) * 1000);
         // The game's save swaps the last extension for ".gz" (X.json -> X.gz), and its file search only finds
         // .json / .json.gz: so hand it X.json.json, which comes out as X.json.gz.
         FString Base = f"{Dir}/{Who}_{Ms}.json.json";

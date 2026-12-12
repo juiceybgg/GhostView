@@ -1,6 +1,15 @@
-﻿# Changelog
+# Changelog
 
 Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
+
+## 1.2.0 (2026-12-12)
+
+- Picture settings for the watch view. New sliders in Settings: brightness, gamma, contrast and colour. They change the picture live, are saved between restarts, and come with a default that is close to the game's own look (it still depends on your screen, so adjust to taste). A Reset picture button puts them back.
+- F5 while watching now pauses the ghost and opens the list over the picture, so you can see what you are changing. Press F5 again to play on. Watch in that list switches to the ghosts you pick.
+- Move the list and the Settings window out of the way: press Move in the window, use the arrow keys, then Save (or Cancel). Where you put them is remembered.
+- Field of view now goes up to 140, like the game.
+
+Works on VHOLUME 1.0.1.359.
 
 ## 1.1.1 (2026-12-12)
 

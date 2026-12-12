@@ -778,6 +778,105 @@ class UGvSubsystem : UScriptWorldSubsystem
         return Dur;
     }
 
+    // Exact times of the leaderboard rows on screen (#95). A ghost downloaded from the board only has its duration in
+    // 0.05 s steps, but the game's leaderboard rows hold the exact time. Rows are remembered by run id, by name + step
+    // and by step alone; a ghost is matched to a row the same ways.
+    TArray<FString> BoardIds;
+    TArray<float64> BoardIdTimes;
+    TArray<FString> BoardNames;
+    TArray<float64> BoardNameTimes;
+    TArray<int> BoardSteps;
+    TArray<float64> BoardStepTimes;
+    float64 NextBoardScan = 0;
+
+    int StepOf(float64 T)
+    {
+        return Math::FloorToInt(T * 20.0 + 0.0001);
+    }
+
+    void ScanBoard()
+    {
+        float64 Now = Gameplay::GetRealTimeSeconds();
+        if (Now < NextBoardScan)
+            return;
+        NextBoardScan = Now + 3.0;
+        TArray<UUserWidget> Ws;
+        Widget::GetAllWidgetsOfClass(Ws, UUserWidget::StaticClass(), false);
+        for (int w = 0; w < Ws.Num(); w++)
+        {
+            if (Ws[w] == nullptr)
+                continue;
+            TArray<UWidget> All;
+            Ws[w].GetAllWidgets(All);
+            for (int i = 0; i < All.Num(); i++)
+            {
+                UListView LV = Cast<UListView>(All[i]);
+                if (LV == nullptr)
+                    continue;
+                TArray<UObject> Items = LV.GetListItems();
+                for (int k = 0; k < Items.Num(); k++)
+                {
+                    ULeaderboardRowData Row = Cast<ULeaderboardRowData>(Items[k]);
+                    if (Row == nullptr)
+                        continue;
+                    float64 Sec = Row.LeaderboardRowData.Time.TotalSeconds;
+                    if (Sec <= 0)
+                        continue;
+                    int Step = StepOf(Sec);
+                    FString Id = Row.LeaderboardRowData.SpeedrunId;
+                    if (Id.Len() > 0 && !BoardIds.Contains(Id))
+                    {
+                        BoardIds.Add(Id);
+                        BoardIdTimes.Add(Sec);
+                    }
+                    FString Nm = Row.LeaderboardRowData.Name + f"|{Step}";
+                    if (!BoardNames.Contains(Nm))
+                    {
+                        BoardNames.Add(Nm);
+                        BoardNameTimes.Add(Sec);
+                    }
+                    bool bHave = false;
+                    for (int s = 0; s < BoardSteps.Num(); s++)
+                    {
+                        if (BoardSteps[s] == Step && Math::Abs(BoardStepTimes[s] - Sec) < 0.0005)
+                            bHave = true;
+                    }
+                    if (!bHave)
+                    {
+                        BoardSteps.Add(Step);
+                        BoardStepTimes.Add(Sec);
+                    }
+                }
+            }
+        }
+    }
+
+    // The exact time of a downloaded ghost from the leaderboard rows seen so far, or -1.
+    float64 BoardExact(FString RunId, FString Who, float64 Dur)
+    {
+        int Ix = RunId.Len() > 0 ? BoardIds.FindIndex(RunId) : -1;
+        if (Ix >= 0 && Math::Abs(BoardIdTimes[Ix] - Dur) < 0.12)
+            return BoardIdTimes[Ix];
+        int Step = Math::RoundToInt(Dur * 20.0);
+        for (int d = 0; d <= 1; d++)
+        {
+            int Nx = BoardNames.FindIndex(Who + f"|{Step - d}");
+            if (Nx >= 0 && Math::Abs(BoardNameTimes[Nx] - Dur) < 0.12)
+                return BoardNameTimes[Nx];
+        }
+        int Hits = 0;
+        float64 Found = -1;
+        for (int s = 0; s < BoardSteps.Num(); s++)
+        {
+            if ((BoardSteps[s] == Step || BoardSteps[s] == Step - 1) && Math::Abs(BoardStepTimes[s] - Dur) < 0.12)
+            {
+                Hits++;
+                Found = BoardStepTimes[s];
+            }
+        }
+        return Hits == 1 ? Found : -1.0;
+    }
+
     FString KeyOf(FGhostReplayData& G, FString Path)
     {
         return G.Metadata.RunId.Len() > 0 ? G.Metadata.RunId : Path;
@@ -1184,6 +1283,7 @@ class UGvSubsystem : UScriptWorldSubsystem
             KeptKeys = KeptFound;
             KeptKeys.Add("-");
         }
+        ScanBoard();
         TArray<FString> Down = GS.FindAllJsonFilesRecursive(GS.GetDownloadedGhostDirectory());
         Down.Append(WorkshopLocal(GS));
         // Each file is read once and remembered: this runs again and again while a menu is open, and loading
@@ -1207,6 +1307,9 @@ class UGvSubsystem : UScriptWorldSubsystem
                 DownPaths.Add(Down[f]);
                 DownKeys.Add(bUsable ? KeyOf(G, Down[f]) : "");
                 DownTimes.Add(bUsable ? GhostSecondsAt(G, Down[f]) : 0.0);
+                DownRuns.Add(bUsable ? G.Metadata.RunId : "");
+                DownWho.Add(bUsable ? G.Metadata.PlayerName : "");
+                DownDur.Add(bUsable ? GhostSeconds(G) : 0.0);
                 At = DownPaths.Num() - 1;
             }
             if (DownKeys[At].Len() == 0 || KeptKeys.Contains(DownKeys[At]))
@@ -1214,7 +1317,8 @@ class UGvSubsystem : UScriptWorldSubsystem
             KeepPath = Down[f];
             if (Keep != nullptr)
             {
-                FString T = TimeText(DownTimes[At]);
+                float64 Bx = BoardExact(DownRuns[At], DownWho[At], DownDur[At]);
+                FString T = TimeText(Bx > 0 ? Bx : DownTimes[At]);
                 Keep.Set(Keep.Label, f"keep ghost   {T}", FLinearColor(1, 1, 1, 0.4));
             }
             return;
@@ -1250,6 +1354,9 @@ class UGvSubsystem : UScriptWorldSubsystem
     TArray<FString> DownPaths;
     TArray<FString> DownKeys;
     TArray<float64> DownTimes;
+    TArray<FString> DownRuns;
+    TArray<FString> DownWho;
+    TArray<float64> DownDur;
 
     UFUNCTION()
     void OnKeep()
@@ -1274,7 +1381,12 @@ class UGvSubsystem : UScriptWorldSubsystem
         FString Dir = KeptDir();
         GS.EnsureDirectoryExists(Dir);
         FString Who = G.Metadata.PlayerName.Replace(" ", "_").Replace("/", "_").Replace("\\", "_").Replace(":", "_").Replace("*", "_").Replace("?", "_");
-        int Ms = Math::RoundToInt(GhostSecondsAt(G, Path) * 1000);
+        float64 Exact = GhostSecondsAt(G, Path);
+        ScanBoard();
+        float64 Bx = BoardExact(G.Metadata.RunId, G.Metadata.PlayerName, GhostSeconds(G));
+        if (Bx > 0 && Math::Abs(Exact - GhostSeconds(G)) < 0.0005)
+            Exact = Bx;
+        int Ms = Math::RoundToInt(Exact * 1000);
         // The game's save swaps the last extension for ".gz" (X.json -> X.gz), and its file search only finds
         // .json / .json.gz: so hand it X.json.json, which comes out as X.json.gz.
         FString Base = f"{Dir}/{Who}_{Ms}.json.json";

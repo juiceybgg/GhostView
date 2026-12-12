@@ -2,6 +2,12 @@
 
 Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
 
+## 1.2.1 (2026-12-12)
+
+- Keeping a ghost from the leaderboard now uses the exact time of its leaderboard row (46.187), not the time rounded to 0.05 s (46.150). Ghosts you kept before stay as they were; keep them again to get the exact time.
+
+Works on VHOLUME 1.0.1.359.
+
 ## 1.2.0 (2026-12-12)
 
 - Picture settings for the watch view. New sliders in Settings: brightness, gamma, contrast and colour. They change the picture live, are saved between restarts, and come with a default that is close to the game's own look (it still depends on your screen, so adjust to taste). A Reset picture button puts them back.

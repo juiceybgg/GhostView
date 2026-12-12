@@ -22,6 +22,15 @@ const int GV_OPTS = 9;
 const int GV_THEME_LINE = 7;
 const int GV_THEMES = 10;
 
+// Picture defaults (steps), chosen to look close to the game's own view. 0 is the plain capture.
+int GvLookDef(int S)
+{
+    if (S == 0) return -3;      // brightness: -0.75 stop
+    if (S == 1) return 1;       // gamma: 1.05
+    if (S == 2) return -4;      // contrast: 0.80
+    return 0;
+}
+
 // Themes: colour of the windows and text. Ghost 1 / ghost 2 / accent / text / dim text / panel.
 FString GvThemeName(int T)
 {
@@ -173,6 +182,22 @@ class UGvSave : USaveGame
     UPROPERTY()
     int Theme = 0;
     UPROPERTY()
+    int PickX = 0;                  // where you moved the list and the settings window (offset from the middle)
+    UPROPERTY()
+    int PickY = 0;
+    UPROPERTY()
+    int OptX = 0;
+    UPROPERTY()
+    int OptY = 0;
+    UPROPERTY()
+    int LookBright = -3;             // watch picture: brightness in quarter stops (0 = as before)
+    UPROPERTY()
+    int LookGamma = 1;              // gamma in 5 steps around 1.00
+    UPROPERTY()
+    int LookContrast = -4;           // contrast in 5 steps around 1.00
+    UPROPERTY()
+    int LookColour = 0;             // colour (saturation) in 5 steps around 1.00
+    UPROPERTY()
     TArray<FString> NoteKeys;       // ghost key ...
     UPROPERTY()
     TArray<FString> NoteTexts;      // ... and your short note for it
@@ -208,6 +233,27 @@ UCLASS()
 class UGvWidget : UUserWidget
 {
     UCanvasPanel Root;
+    UTextBlock MoveTx;          // "Move" / "Save" button text
+    UCanvasPanel CancelCv;      // the Cancel button, only while moving
+    UTextBlock MoveHint;        // top right, only while moving
+
+    // Move / Save and Cancel buttons for a window.
+    void AddMoveButtons(UCanvasPanel P, UObject Owner, FName FnMove, FName FnCancel, float X, float Y, float W)
+    {
+        Rect(P, FLinearColor(1, 1, 1, 0.08), X, Y, 80, 28);
+        MoveTx = Text(P, "Move", 12, GvWhite(), X + 14, Y + 6);
+        Hit(P, Owner, FnMove, X, Y, 80, 28);
+        CancelCv = Cast<UCanvasPanel>(ConstructWidget(TSubclassOf<UWidget>(UCanvasPanel::StaticClass())));
+        UCanvasPanelSlot CS = P.AddChildToCanvas(CancelCv);
+        CS.SetPosition(FVector2D(X + 88, Y));
+        CS.SetSize(FVector2D(80, 28));
+        Rect(CancelCv, FLinearColor(1, 1, 1, 0.08), 0, 0, 80, 28);
+        Text(CancelCv, "Cancel", 12, GvWhite(), 12, 6);
+        Hit(CancelCv, Owner, FnCancel, 0, 0, 80, 28);
+        CancelCv.SetVisibility(ESlateVisibility::Collapsed);
+        MoveHint = Text(P, "Use the arrow keys to move this window", 11, GvGreen(), W - 262, 3);
+        MoveHint.SetVisibility(ESlateVisibility::Collapsed);
+    }
 
     UCanvasPanel MakeRoot()
     {
@@ -269,6 +315,21 @@ class UGvWidget : UUserWidget
         S.SetSize(FVector2D(W, H));
         B.OnClicked.AddUFunction(Owner, Fn);
         B.IsFocusable = false;      // never take keyboard focus: Esc / Tab must still reach the game
+        return B;
+    }
+
+    // An invisible button over the whole window, under everything else: press on empty background and drag to move it.
+    UButton DragHit(UCanvasPanel Into, UObject Owner, FName Fn, float W, float H)
+    {
+        UButton B = Cast<UButton>(ConstructWidget(TSubclassOf<UWidget>(UButton::StaticClass())));
+        B.SetBackgroundColor(FLinearColor(0, 0, 0, 0));
+        B.SetColorAndOpacity(FLinearColor(1, 1, 1, 0));
+        UCanvasPanelSlot S = Into.AddChildToCanvas(B);
+        S.SetPosition(FVector2D(0, 0));
+        S.SetSize(FVector2D(W, H));
+        B.OnPressed.AddUFunction(Owner, Fn);
+        B.OnReleased.AddUFunction(Owner, n"OnDragEnd");
+        B.IsFocusable = false;
         return B;
     }
 
@@ -334,6 +395,8 @@ class UGvPicker : UGvWidget
     {
         MakeRoot();
         Panel = Centered(GV_W, GV_H);
+        DragHit(Panel, Owner, n"OnDragPicker", GV_W, GV_H);
+        AddMoveButtons(Panel, Owner, n"OnMovePicker", n"OnMoveCancelP", 150, 18, GV_W);
         Text(Panel, "GHOSTS", 22, GvWhite(), 24, 16);
         for (int b = 0; b < 3; b++)
         {
@@ -379,11 +442,18 @@ class UGvOptions : UGvWidget
     TArray<UTextBlock> Lines;
     TArray<UButton> LineHit;
     TArray<UImage> LineBg;
+    TArray<UTextBlock> SlLabel;
+    TArray<UTextBlock> SlValue;
+    TArray<UImage> SlMark;
+    UCanvasPanel Panel;
 
     void Build(UObject Owner)
     {
         MakeRoot();
-        UCanvasPanel P = Centered(560, 470);
+        UCanvasPanel P = Centered(560, 630);
+        Panel = P;
+        DragHit(P, Owner, n"OnDragOpts", 560, 630);
+        AddMoveButtons(P, Owner, n"OnMoveOpts", n"OnMoveCancelO", 200, 16, 560);
         Text(P, "SETTINGS", 20, GvWhite(), 24, 16);
         Text(P, "Click a line to change it.", 11, GvGrey(), 26, 50);
         for (int i = 0; i < GV_OPTS; i++)
@@ -392,9 +462,33 @@ class UGvOptions : UGvWidget
             Lines.Add(Text(P, "", 14, GvWhite(), 28, 84 + i * 34));
             LineHit.Add(Hit(P, Owner, FName(f"OnOpt{i}"), 16, 84 + i * 34 - 4, 528, 30));
         }
-        Rect(P, FLinearColor(1, 1, 1, 0.08), 20, 412, 160, 40);
-        Text(P, "Close", 13, GvWhite(), 36, 422);
-        Hit(P, Owner, n"OnOptClose", 20, 412, 160, 40);
+        // Picture sliders: click - or + (or the bar's ends). They change the watch view live.
+        float SlY = 84 + GV_OPTS * 34 + 14;
+        Rect(P, FLinearColor(1, 1, 1, 0.12), 20, SlY - 8, 520, 1);
+        Text(P, "WATCH PICTURE   click - or + (live, saved). The white tick is the default.", 12, GvGrey(), 28, SlY - 2);
+        for (int s = 0; s < 4; s++)
+        {
+            float Y = SlY + 26 + s * 34;
+            SlLabel.Add(Text(P, "", 14, GvWhite(), 28, Y));
+            Rect(P, FLinearColor(1, 1, 1, 0.08), 252, Y - 3, 30, 26);
+            Text(P, "-", 16, GvWhite(), 262, Y - 2);
+            Hit(P, Owner, FName(f"OnSlDn{s}"), 252, Y - 3, 30, 26);
+            Rect(P, FLinearColor(1, 1, 1, 0.18), 290, Y + 8, 160, 4);
+            SlMark.Add(Rect(P, GvGreen(), 290, Y + 2, 6, 16));
+            float TickF = (GvLookDef(s) - (s == 0 ? -8 : -10)) * 1.0 / (s == 0 ? 12 : 20);
+            Rect(P, FLinearColor(1, 1, 1, 0.5), 290 + TickF * 154 + 2, Y + 4, 2, 12);
+            Rect(P, FLinearColor(1, 1, 1, 0.08), 458, Y - 3, 30, 26);
+            Text(P, "+", 16, GvWhite(), 466, Y - 2);
+            Hit(P, Owner, FName(f"OnSlUp{s}"), 458, Y - 3, 30, 26);
+            SlValue.Add(Text(P, "", 13, GvWhite(), 496, Y));
+        }
+        float CloseY = SlY + 26 + 4 * 34 + 14;
+        Rect(P, FLinearColor(1, 1, 1, 0.08), 20, CloseY, 160, 40);
+        Text(P, "Close", 13, GvWhite(), 36, CloseY + 10);
+        Hit(P, Owner, n"OnOptClose", 20, CloseY, 160, 40);
+        Rect(P, FLinearColor(1, 1, 1, 0.08), 200, CloseY, 200, 40);
+        Text(P, "Reset picture", 13, GvWhite(), 216, CloseY + 10);
+        Hit(P, Owner, n"OnLookReset", 200, CloseY, 200, 40);
         // Theme dropdown, opened from the theme line, to the right of the window.
         Drop = Cast<UCanvasPanel>(ConstructWidget(TSubclassOf<UWidget>(UCanvasPanel::StaticClass())));
         UCanvasPanelSlot DS = P.AddChildToCanvas(Drop);
@@ -929,6 +1023,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (PC == nullptr)
             return;
         float64 Now = Gameplay::GetRealTimeSeconds();
+        DragTick(PC);
         if (bWatching)
         {
             WatchTick(PC, Now);
@@ -1278,6 +1373,212 @@ class UGvSubsystem : UScriptWorldSubsystem
         }
     }
 
+    // F5 while watching: the list (and Settings) open over the picture and the ghost is paused; closing it plays on.
+    bool bWatchMenu = false;
+
+    void OpenWatchMenu()
+    {
+        APlayerController PC = Gameplay::GetPlayerController(0);
+        if (PC == nullptr)
+            return;
+        if (Picker == nullptr)
+        {
+            Picker = Cast<UGvPicker>(WidgetBlueprint::CreateWidget(TSubclassOf<UUserWidget>(UGvPicker::StaticClass()), PC));
+            Picker.Build(this);
+            Picker.AddToViewport(400);
+        }
+        bWatchMenu = true;
+        bPickerOpen = true;
+        ScanGhosts();
+        Top = 0;
+        RefreshPicker();
+        Picker.SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+        Picker.Panel.SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+        if (!bWePaused && !Gameplay::IsGamePaused())
+        {
+            Gameplay::SetGamePaused(true);
+            bWePaused = true;
+        }
+        if (!PC.bShowMouseCursor)
+        {
+            PC.bShowMouseCursor = true;
+            bWeShowedCursor = true;
+            Widget::SetInputMode_GameAndUIEx(PC);
+        }
+    }
+
+    void CloseWatchMenu()
+    {
+        APlayerController PC = Gameplay::GetPlayerController(0);
+        bWatchMenu = false;
+        bPickerOpen = false;
+        SetOptions(false);
+        if (Picker != nullptr)
+        {
+            Picker.SetVisibility(ESlateVisibility::HitTestInvisible);
+            Picker.Panel.SetVisibility(ESlateVisibility::Collapsed);
+        }
+        if (bWePaused)
+        {
+            Gameplay::SetGamePaused(false);
+            bWePaused = false;
+        }
+        if (PC != nullptr && bWeShowedCursor)
+        {
+            PC.bShowMouseCursor = false;
+            bWeShowedCursor = false;
+            Widget::SetInputMode_GameOnly(PC);
+        }
+    }
+
+    // Moving the windows: press on empty background and drag. The offsets are kept while the game runs.
+    int DragWho = 0;
+    float64 DragLast = -1;
+    FVector2D DragFrom;
+    FVector2D PickerOff;
+    FVector2D OptOff;
+
+    void BeginDrag(int Who)
+    {
+        APlayerController PC = Gameplay::GetPlayerController(0);
+        if (PC == nullptr)
+            return;
+        DragWho = Who;
+        DragFrom = Who == 1 ? PickerOff : OptOff;
+        DragLast = -1;
+    }
+
+    // Move button: arrow keys move the window, Save (or Enter) keeps the place, Cancel puts it back.
+    int MoveWho = 0;
+    FVector2D MoveBack;
+    float64 MoveLast = 0;
+
+    void SetMoveUi()
+    {
+        if (Picker != nullptr && Picker.MoveTx != nullptr)
+        {
+            Picker.Set(Picker.MoveTx, MoveWho == 1 ? "Save" : "Move", MoveWho == 1 ? GvGreen() : GvWhite());
+            Picker.CancelCv.SetVisibility(MoveWho == 1 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+            Picker.MoveHint.SetVisibility(MoveWho == 1 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+        }
+        if (Options != nullptr && Options.MoveTx != nullptr)
+        {
+            Options.Set(Options.MoveTx, MoveWho == 2 ? "Save" : "Move", MoveWho == 2 ? GvGreen() : GvWhite());
+            Options.CancelCv.SetVisibility(MoveWho == 2 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+            Options.MoveHint.SetVisibility(MoveWho == 2 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+        }
+    }
+
+    void SaveMove()
+    {
+        Opt.PickX = Math::RoundToInt(PickerOff.X);
+        Opt.PickY = Math::RoundToInt(PickerOff.Y);
+        Opt.OptX = Math::RoundToInt(OptOff.X);
+        Opt.OptY = Math::RoundToInt(OptOff.Y);
+        SaveOpt();
+        MoveWho = 0;
+        SetMoveUi();
+    }
+
+    void CancelMove()
+    {
+        if (MoveWho == 1)
+            PickerOff = MoveBack;
+        else if (MoveWho == 2)
+            OptOff = MoveBack;
+        MoveWho = 0;
+        SetMoveUi();
+    }
+
+    void ToggleMove(int Who)
+    {
+        if (MoveWho == Who)
+        {
+            SaveMove();
+            return;
+        }
+        if (MoveWho != 0)
+            SaveMove();
+        MoveWho = Who;
+        MoveBack = Who == 1 ? PickerOff : OptOff;
+        MoveLast = Gameplay::GetRealTimeSeconds();
+        SetMoveUi();
+    }
+
+    UFUNCTION() void OnMovePicker() { ToggleMove(1); }
+    UFUNCTION() void OnMoveOpts() { ToggleMove(2); }
+    UFUNCTION() void OnMoveCancelP() { CancelMove(); }
+    UFUNCTION() void OnMoveCancelO() { CancelMove(); }
+
+    bool bOffInit = false;
+
+    UFUNCTION() void OnDragEnd() { DragWho = 0; }
+    UFUNCTION() void OnDragPicker() { BeginDrag(1); }
+    UFUNCTION() void OnDragOpts() { BeginDrag(2); }
+
+    void DragTick(APlayerController PC)
+    {
+        if (!bOffInit && Opt != nullptr)
+        {
+            bOffInit = true;
+            PickerOff = FVector2D(Opt.PickX, Opt.PickY);
+            OptOff = FVector2D(Opt.OptX, Opt.OptY);
+        }
+        if (MoveWho != 0)
+        {
+            float64 Tm = Gameplay::GetRealTimeSeconds();
+            float64 Dtm = Math::Clamp(Tm - MoveLast, 0.0, 0.1);
+            MoveLast = Tm;
+            float64 Dx = (PC.IsInputKeyDown(EKeys::Right) ? 1.0 : 0.0) - (PC.IsInputKeyDown(EKeys::Left) ? 1.0 : 0.0);
+            float64 Dy = (PC.IsInputKeyDown(EKeys::Down) ? 1.0 : 0.0) - (PC.IsInputKeyDown(EKeys::Up) ? 1.0 : 0.0);
+            FVector2D Cur = MoveWho == 1 ? PickerOff : OptOff;
+            Cur = FVector2D(Math::Clamp(Cur.X + Dx * 450.0 * Dtm, -900.0, 900.0), Math::Clamp(Cur.Y + Dy * 450.0 * Dtm, -500.0, 500.0));
+            if (MoveWho == 1)
+                PickerOff = Cur;
+            else
+                OptOff = Cur;
+            if (Pressed(PC, EKeys::Enter, 30))
+                SaveMove();
+        }
+        if (DragWho != 0)
+        {
+            // The button ends the drag itself when the mouse is let go (the game's key state is not reliable over a widget).
+            if (!PC.bShowMouseCursor)
+                DragWho = 0;
+            else
+            {
+                // The game hides the cursor and holds it still while a button is held, so the cursor position does
+                // not move: use how far the mouse moved each frame instead.
+                float32 X = 0;
+                float32 Y = 0;
+                float64 Tn = Gameplay::GetRealTimeSeconds();
+                if (Tn != DragLast)
+                {
+                    PC.GetInputMouseDelta(X, Y);
+                    DragLast = Tn;
+                }
+                DragFrom = FVector2D(Math::Clamp(DragFrom.X + X, -900.0, 900.0), Math::Clamp(DragFrom.Y - Y, -500.0, 500.0));
+                FVector2D N = DragFrom;
+                if (DragWho == 1)
+                    PickerOff = N;
+                else
+                    OptOff = N;
+            }
+        }
+        if (Picker != nullptr && Picker.Panel != nullptr)
+        {
+            UCanvasPanelSlot S = Cast<UCanvasPanelSlot>(Picker.Panel.Slot);
+            if (S != nullptr)
+                S.SetPosition(PickerOff);
+        }
+        if (Options != nullptr && Options.Panel != nullptr)
+        {
+            UCanvasPanelSlot S2 = Cast<UCanvasPanelSlot>(Options.Panel.Slot);
+            if (S2 != nullptr)
+                S2.SetPosition(OptOff);
+        }
+    }
+
     void RefreshPicker()
     {
         if (Picker == nullptr)
@@ -1509,7 +1810,18 @@ class UGvSubsystem : UScriptWorldSubsystem
     UFUNCTION() void OnRow12() { PickRow(12); }
     UFUNCTION() void OnRow13() { PickRow(13); }
 
-    UFUNCTION() void OnBtn0() { if (!bOptionsOpen) StartWatch(); }
+    UFUNCTION() void OnBtn0()
+    {
+        if (bOptionsOpen)
+            return;
+        if (bWatching)
+        {
+            // Watch pressed over a running watch: stop it and start the picked ones.
+            CloseWatchMenu();
+            StopWatch(false);
+        }
+        StartWatch();
+    }
     UFUNCTION() void OnBtn1()
     {
         if (bOptionsOpen)
@@ -1529,7 +1841,15 @@ class UGvSubsystem : UScriptWorldSubsystem
         RefreshPicker();
     }
     UFUNCTION() void OnBtn3() { SetOptions(!bOptionsOpen); }
-    UFUNCTION() void OnBtn4() { if (!bOptionsOpen) SetPicker(false); }
+    UFUNCTION() void OnBtn4()
+    {
+        if (bOptionsOpen)
+            return;
+        if (bWatchMenu)
+            CloseWatchMenu();
+        else
+            SetPicker(false);
+    }
 
     // ------------------------------------------------------------------ compare (shared checkpoints)
     // Candidate points are spread evenly along ghost 1's path. A candidate becomes a checkpoint when ghost 2
@@ -1791,8 +2111,112 @@ class UGvSubsystem : UScriptWorldSubsystem
         return "Reset all settings to default";
     }
 
+    // Hundredths as text: 95 -> "0.95", -25 -> "-0.25".
+    FString Hund(int V)
+    {
+        int A = Math::Abs(V);
+        int W = Math::FloorToInt(A / 100.0);
+        int F = A - W * 100;
+        FString Fs = F < 10 ? f"0{F}" : f"{F}";
+        return V < 0 ? f"-{W}.{Fs}" : f"{W}.{Fs}";
+    }
+
+    int LookMin(int S) { return -8 + (S == 0 ? 0 : -2); }
+    int LookMax(int S) { return S == 0 ? 4 : 10; }
+
+    int LookValue(int S)
+    {
+        if (S == 0) return Opt.LookBright;
+        if (S == 1) return Opt.LookGamma;
+        if (S == 2) return Opt.LookContrast;
+        return Opt.LookColour;
+    }
+
+    void RefreshLook()
+    {
+        TArray<FString> Names;
+        Names.Add("Brightness (stops)");
+        Names.Add("Gamma");
+        Names.Add("Contrast");
+        Names.Add("Colour");
+        for (int s = 0; s < 4; s++)
+        {
+            int K = LookValue(s);
+            int Lo = LookMin(s);
+            int Hi = LookMax(s);
+            FString Vtxt = s == 0 ? Hund(K * 25) : Hund(100 + K * 5);
+            Options.Set(Options.SlLabel[s], Names[s], GvWhite());
+            Options.Set(Options.SlValue[s], Vtxt, K == GvLookDef(s) ? GvGrey() : GvGreen());
+            UCanvasPanelSlot MS = Cast<UCanvasPanelSlot>(Options.SlMark[s].Slot);
+            float F = (K - Lo) * 1.0 / (Hi - Lo);
+            MS.SetPosition(FVector2D(290 + F * 154, MS.GetPosition().Y));
+        }
+    }
+
+    // One picture setting on both cameras.
+    void ApplyLook(AGvCam C)
+    {
+        if (C == nullptr)
+            return;
+        float64 G = 1.0 + Opt.LookGamma * 0.05;
+        float64 Ct = 1.0 + Opt.LookContrast * 0.05;
+        float64 Sa = 1.0 + Opt.LookColour * 0.05;
+        C.Cap.PostProcessSettings.bOverride_AutoExposureBias = true;
+        C.Cap.PostProcessSettings.AutoExposureBias = Opt.LookBright * 0.25;
+        C.Cap.PostProcessSettings.bOverride_ColorGamma = true;
+        C.Cap.PostProcessSettings.ColorGamma = FVector4(G, G, G, 1.0);
+        C.Cap.PostProcessSettings.bOverride_ColorContrast = true;
+        C.Cap.PostProcessSettings.ColorContrast = FVector4(Ct, Ct, Ct, 1.0);
+        C.Cap.PostProcessSettings.bOverride_ColorSaturation = true;
+        C.Cap.PostProcessSettings.ColorSaturation = FVector4(Sa, Sa, Sa, 1.0);
+    }
+
+    void ChangeLook(int S, int Dir)
+    {
+        int V = Math::Clamp(LookValue(S) + Dir, LookMin(S), LookMax(S));
+        if (S == 0) Opt.LookBright = V;
+        else if (S == 1) Opt.LookGamma = V;
+        else if (S == 2) Opt.LookContrast = V;
+        else Opt.LookColour = V;
+        SaveOpt();
+        ApplyLook(CamL);
+        ApplyLook(CamR);
+        // The game is paused behind the list, so the cameras do not draw by themselves: draw once now.
+        if (CamL != nullptr)
+            CamL.Cap.CaptureScene();
+        if (CamR != nullptr)
+            CamR.Cap.CaptureScene();
+        RefreshOptions();
+    }
+
+    UFUNCTION() void OnLookReset()
+    {
+        Opt.LookBright = GvLookDef(0);
+        Opt.LookGamma = GvLookDef(1);
+        Opt.LookContrast = GvLookDef(2);
+        Opt.LookColour = GvLookDef(3);
+        SaveOpt();
+        ApplyLook(CamL);
+        ApplyLook(CamR);
+        if (CamL != nullptr)
+            CamL.Cap.CaptureScene();
+        if (CamR != nullptr)
+            CamR.Cap.CaptureScene();
+        RefreshOptions();
+    }
+
+    UFUNCTION() void OnSlDn0() { ChangeLook(0, -1); }
+    UFUNCTION() void OnSlUp0() { ChangeLook(0, 1); }
+    UFUNCTION() void OnSlDn1() { ChangeLook(1, -1); }
+    UFUNCTION() void OnSlUp1() { ChangeLook(1, 1); }
+    UFUNCTION() void OnSlDn2() { ChangeLook(2, -1); }
+    UFUNCTION() void OnSlUp2() { ChangeLook(2, 1); }
+    UFUNCTION() void OnSlDn3() { ChangeLook(3, -1); }
+    UFUNCTION() void OnSlUp3() { ChangeLook(3, 1); }
+
     void RefreshOptions()
     {
+        RefreshLook();
         for (int i = 0; i < GV_OPTS; i++)
         {
             Options.Set(Options.Lines[i], OptText(i), GvWhite());
@@ -1810,7 +2234,7 @@ class UGvSubsystem : UScriptWorldSubsystem
     void ChangeOpt(int i)
     {
         if (i == 0) Opt.bFill = !Opt.bFill;
-        if (i == 1) Opt.Fov = Opt.Fov >= 120 ? 80 : Opt.Fov + 10;
+        if (i == 1) Opt.Fov = Opt.Fov >= 140 ? 80 : Opt.Fov + 10;
         if (i == 2) Opt.bSwap = !Opt.bSwap;
         if (i == 3) Opt.bNoLabels = !Opt.bNoLabels;
         if (i == 4) Opt.bShowCp = !Opt.bShowCp;
@@ -1832,6 +2256,8 @@ class UGvSubsystem : UScriptWorldSubsystem
             Opt.NoteKeys = KeepK;
             Opt.NoteTexts = KeepT;
             SaveOpt();
+            ApplyLook(CamL);
+            ApplyLook(CamR);
             Rebuild();
             return;
         }
@@ -2042,6 +2468,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         C.Cap.PostProcessSettings.bOverride_MotionBlurAmount = true;
         C.Cap.PostProcessSettings.MotionBlurAmount = 0.0;
         C.Cap.PostProcessBlendWeight = 1.0;
+        ApplyLook(C);
         if (Gameplay::GetPlayerPawn(0) != nullptr)
             C.Cap.HiddenActors.Add(Gameplay::GetPlayerPawn(0));
         return C;
@@ -2064,6 +2491,8 @@ class UGvSubsystem : UScriptWorldSubsystem
     // stay) and the list opens again with the same picks, not watching yet.
     void StopWatch(bool bFinished)
     {
+        if (bWatchMenu)
+            CloseWatchMenu();
         bWatching = false;
         if (Screen != nullptr)
             Screen.RemoveFromParent();
@@ -2172,8 +2601,24 @@ class UGvSubsystem : UScriptWorldSubsystem
         LastReal = Now;
         if (Pressed(PC, EKeys::F5, 0))
         {
-            StopWatch(false);
-            return;
+            if (bWatchMenu)
+                CloseWatchMenu();
+            else
+                OpenWatchMenu();
+        }
+        if (bWatchMenu)
+        {
+            if (TypeTick(PC))
+                RefreshPicker();
+            if (PC.WasInputKeyJustPressed(EKeys::MouseScrollUp))
+                Top = Math::Max(0, Top - 3);
+            if (PC.WasInputKeyJustPressed(EKeys::MouseScrollDown))
+                Top = Math::Clamp(Top + 3, 0, Math::Max(0, Ghosts.Num() - GV_ROWS));
+            if (QFiles.Num() > 0)
+                PumpScan(2);
+            RefreshPicker();
+            if (bOptionsOpen)
+                RefreshOptions();
         }
         UNewVholumeGameInstance GI = Cast<UNewVholumeGameInstance>(Gameplay::GetGameInstance());
         UGhostReplaySubsystem GS = GetGhostReplaySubsystem();
@@ -2235,7 +2680,8 @@ class UGvSubsystem : UScriptWorldSubsystem
         }
         HideGhostBodies();
         // The game opened something over us (Tab leaderboard, pause menu): hide until it closes.
-        if (PC.bShowMouseCursor)
+        // (Not for our own list: the picture stays behind it, paused, so the settings can be judged on it.)
+        if (PC.bShowMouseCursor && !bWatchMenu)
         {
             Screen.SetVisibility(ESlateVisibility::Collapsed);
             return;
@@ -2251,7 +2697,7 @@ class UGvSubsystem : UScriptWorldSubsystem
             {
                 bMoving = true;
                 if (!Opt.bCinematic)
-                    Screen.Set(Screen.Help, "F5 back to the list", FLinearColor(1, 1, 1, 0.6));
+                    Screen.Set(Screen.Help, "F5 list and settings (pauses)", FLinearColor(1, 1, 1, 0.6));
                 Screen.PicL.SetVisibility(ESlateVisibility::HitTestInvisible);
                 if (Screen.PicR != nullptr)
                     Screen.PicR.SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -2336,7 +2782,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         Screen.Set(Screen.LabelL, bBLeft ? Lb : La, bBLeft ? GvGold() : GvBlue());
         Screen.Set(Screen.LabelR, bBLeft ? La : Lb, bBLeft ? GvBlue() : GvGold());
         if (!Opt.bCinematic)
-            Screen.Set(Screen.Help, "F5 back to the list", FLinearColor(1, 1, 1, 0.6));
+            Screen.Set(Screen.Help, "F5 list and settings (pauses)", FLinearColor(1, 1, 1, 0.6));
         else
         {
             // Cinematic: only the picture. Our thin timeline shows while the clock is still (paused) and for a moment after a playback key.

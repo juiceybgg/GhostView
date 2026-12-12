@@ -1,12 +1,12 @@
-# GhostView
+﻿# GhostView
 
 A VHOLUME mod to keep leaderboard ghosts and watch them back, one at a time or two side by side.
 
-[Download 1.1.0](https://github.com/juiceybgg/GhostView/releases/download/v1.1.0/GhostView-1.1.0.zip)
+[Download 1.1.1](https://github.com/juiceybgg/GhostView/releases/download/v1.1.1/GhostView-1.1.1.zip)
 
 [Watch the video](https://www.youtube.com/watch?v=wmOX39o_W3o) (install, what it does, uninstall).
 
-For VHOLUME Steam build <!-- build -->27187938<!-- /build -->, Windows. [Older versions](https://github.com/juiceybgg/GhostView/releases)
+For VHOLUME Steam build <!-- build -->27325765<!-- /build -->, Windows. [Older versions](https://github.com/juiceybgg/GhostView/releases)
 
 This is a beta. It works for me, but there may still be issues. If something breaks, open an issue and say what you did. What changed in each version: [CHANGELOG](CHANGELOG.md). Known issues: [issues](https://github.com/juiceybgg/GhostView/issues).
 
@@ -60,6 +60,7 @@ Steam can update the game again later. Verify integrity of game files gets you b
 <!-- versions -->
 | GhostView | VHOLUME Steam build | Game updated | Steam console command for that game version |
 |---|---|---|---|
+| [1.1.1](https://github.com/juiceybgg/GhostView/releases/tag/v1.1.1) | 27325765 | 2026-12-11 | `download_depot 4131730 4131731 5022810199269099972` |
 | [1.1.0](https://github.com/juiceybgg/GhostView/releases/tag/v1.1.0) | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
 | [1.0.5](https://github.com/juiceybgg/GhostView/releases/tag/v1.0.5) | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
 | [1.0.4](https://github.com/juiceybgg/GhostView/releases/tag/v1.0.4) | 27187938 | 2026-12-07 | `download_depot 4131730 4131731 2985679059996029881` |
@@ -77,3 +78,4 @@ Steam can update the game again later. Verify integrity of game files gets you b
 GhostView only reads. It never changes your times, the leaderboard or the game's own ghost files.
 
 Unofficial, not affiliated with the VHOLUME devs.
+

@@ -2,7 +2,7 @@
 
 A VHOLUME mod to keep leaderboard ghosts and watch them back, one at a time or two side by side.
 
-[Download 1.3.0](https://github.com/juiceybgg/GhostView/releases/download/v1.3.0/GhostView-1.3.0.zip)
+[Download 1.4.0](https://github.com/juiceybgg/GhostView/releases/download/v1.4.0/GhostView-1.4.0.zip)
 
 [Watch the video](https://www.youtube.com/watch?v=wmOX39o_W3o) (install, what it does, uninstall).
 
@@ -60,6 +60,7 @@ Steam can update the game again later. Verify integrity of game files gets you b
 <!-- versions -->
 | GhostView | VHOLUME Steam build | Game updated | Steam console command for that game version |
 |---|---|---|---|
+| [1.4.0](https://github.com/juiceybgg/GhostView/releases/tag/v1.4.0) | 27325765 | 2026-12-11 | `download_depot 4131730 4131731 5022810199269099972` |
 | [1.3.0](https://github.com/juiceybgg/GhostView/releases/tag/v1.3.0) | 27325765 | 2026-12-11 | `download_depot 4131730 4131731 5022810199269099972` |
 | [1.2.1](https://github.com/juiceybgg/GhostView/releases/tag/v1.2.1) | 27325765 | 2026-12-11 | `download_depot 4131730 4131731 5022810199269099972` |
 | [1.2.0](https://github.com/juiceybgg/GhostView/releases/tag/v1.2.0) | 27325765 | 2026-12-11 | `download_depot 4131730 4131731 5022810199269099972` |

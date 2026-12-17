@@ -2,6 +2,14 @@
 
 Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
 
+## 1.4.0 (2026-12-17)
+
+- A small Mods button (a juice-box icon) sits at the bottom left of the main menu. It opens a list of the VHOLUME mods you have installed, with their version, a short description and a switch to turn each one off until the next start. If you use more of my mods, they appear in the same list.
+- The movement word under each ghost's speed now also says COYOTE (a jump made just after running off an edge or leaving a wall) and WALLRUN for a quick wall jump. LAUNCH shows for a launch pad or vault launch. The word only shows while the input display is on; the speed always shows.
+- The speed text glints yellow for a moment when a ghost lands a perfect bunny hop, or a graded hop that keeps its speed.
+
+Works on VHOLUME 1.0.1.359.
+
 ## 1.3.0 (2026-12-17)
 
 - The two-ghost view is cleaner. The game's own big timer, speedometer and "Watching ..." line are hidden while you watch and come back when you leave. Each half shows the ghost's name, its final time and its own running clock.

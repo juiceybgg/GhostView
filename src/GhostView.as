@@ -22,6 +22,7 @@ const int GV_OPTS = 9;
 const int GV_THEME_LINE = 7;
 const int GV_THEMES = 10;
 const float64 GV_SPEED_SCALE = 1.0;
+const FString GV_VERSION = "1.4.0";
 
 // Picture defaults (steps), chosen to look close to the game's own view. 0 is the plain capture.
 int GvLookDef(int S)
@@ -740,6 +741,11 @@ class UGvSubsystem : UScriptWorldSubsystem
     float64 LastMoveReal = 0;   // cinematic: when the ghost clock last moved
     float64 PrevClock = -1;
     float64 BarUntil = -1;      // cinematic: show our timeline until then
+    // Perfect-hop flash: ghost-time of each ghost's last perfect hop sample.
+    float64 HopFlashA = -100;
+    float64 HopFlashB = -100;
+    float64 SeenFrameTA = -1;
+    float64 SeenFrameTB = -1;
     int FrameA = 0;
     int FrameB = 0;
     float64 LenA = 0;
@@ -804,6 +810,9 @@ class UGvSubsystem : UScriptWorldSubsystem
     UFUNCTION(BlueprintOverride)
     void OnWorldBeginPlay()
     {
+        MuRegister("GhostView", "GhostView", GV_VERSION, "Watch one or two ghosts, side by side. Press F5 in a level to pick them.", this);
+        if (MuIsOff("GhostView"))
+            return;
         Map = Gameplay::GetCurrentLevelName(true);
         MapRaw = Gameplay::GetCurrentLevelName(false);
         if (Map.Contains("MainMenu"))
@@ -2831,6 +2840,10 @@ class UGvSubsystem : UScriptWorldSubsystem
         BothDoneSince = -1;
         FrameA = 0;
         FrameB = 0;
+        HopFlashA = -100;
+        HopFlashB = -100;
+        SeenFrameTA = -1;
+        SeenFrameTB = -1;
         LastReal = Gameplay::GetRealTimeSeconds();
         WatchStart = LastReal;
         bPov = false;
@@ -3431,6 +3444,221 @@ class UGvSubsystem : UScriptWorldSubsystem
         return "STAND";
     }
 
+    // Wall run (ParkourMode 1/2) is only stamped while the trace succeeds; the ghost records one
+    // frame per 0.05 s, so a wall hop can leave AIR samples next to the wall-run sample.
+    bool NearWallRun(FGhostReplayData& D, int IdxIn, float64 Window)
+    {
+        int N = D.Frames.Num();
+        if (N <= 0)
+            return false;
+        int Idx = Math::Clamp(IdxIn, 0, N - 1);
+        float64 T = D.Frames[Idx].TimeSeconds;
+        for (int I = Idx - 1; I >= 0; I--)
+        {
+            if (T - D.Frames[I].TimeSeconds > Window)
+                break;
+            int PM = int(D.Frames[I].AnimationData.ParkourMode);
+            if (PM == 1 || PM == 2)
+                return true;
+        }
+        for (int I = Idx + 1; I < N; I++)
+        {
+            if (D.Frames[I].TimeSeconds - T > Window)
+                break;
+            int PM = int(D.Frames[I].AnimationData.ParkourMode);
+            if (PM == 1 || PM == 2)
+                return true;
+        }
+        return false;
+    }
+
+    // Launch pad / vault launch: vertical speed crosses 1100 cm/s in one 0.05 s step. Normal and wall
+    // jumps top out ~650-750; landing ends at vz <= 0. There is no launch flag in the frame.
+    bool IsLaunchFrame(FGhostReplayData& D, int Idx)
+    {
+        if (Idx <= 0 || Idx >= D.Frames.Num())
+            return false;
+        int PM = int(D.Frames[Idx].AnimationData.ParkourMode);
+        if (PM == 1 || PM == 2 || PM == 3)
+            return false;
+        float64 Z0 = D.Frames[Idx - 1].Velocity.Z;
+        float64 Z1 = D.Frames[Idx].Velocity.Z;
+        return Z1 > 1100.0 && Z0 <= 1100.0;
+    }
+
+    bool RecentLaunch(FGhostReplayData& D, int IdxIn, float64 Hold)
+    {
+        int N = D.Frames.Num();
+        if (N <= 0)
+            return false;
+        int Idx = Math::Clamp(IdxIn, 0, N - 1);
+        float64 T = D.Frames[Idx].TimeSeconds;
+        for (int I = Idx; I >= 0; I--)
+        {
+            if (T - D.Frames[I].TimeSeconds > Hold)
+                break;
+            if (IsLaunchFrame(D, I))
+                return true;
+        }
+        return false;
+    }
+
+    float64 FlatSpeed(FGhostFrameSample F) { return Math::Sqrt(F.Velocity.X * F.Velocity.X + F.Velocity.Y * F.Velocity.Y); }
+    bool IsAirSample(FGhostFrameSample F) { return int(F.AnimationData.MovementMode) == 3; }
+    bool IsJumpSample(FGhostReplayData& D, int I)
+    {
+        if (I <= 0 || I >= D.Frames.Num()) return false;
+        FGhostFrameSample A = D.Frames[I - 1]; FGhostFrameSample B = D.Frames[I];
+        if (!IsAirSample(A) || !IsAirSample(B)) return false;
+        float64 Z = B.Velocity.Z;
+        return Z >= 600.0 && Z <= 880.0 && Z - A.Velocity.Z > 450.0 && A.Velocity.Z < 350.0;
+    }
+    bool JumpWithin(FGhostReplayData& D, int I, float64 Span)
+    {
+        float64 T = D.Frames[I].TimeSeconds;
+        for (int K = I - 1; K >= 0; K--)
+        {
+            if (T - D.Frames[K].TimeSeconds > Span) break;
+            if (IsJumpSample(D, K)) return true;
+        }
+        return false;
+    }
+    bool WallRunBefore(FGhostReplayData& D, int I, float64 Window)
+    {
+        if (I < 0) return false;
+        float64 T = D.Frames[I].TimeSeconds;
+        for (int K = I; K >= 0; K--)
+        {
+            if (T - D.Frames[K].TimeSeconds > Window) break;
+            int PM = int(D.Frames[K].AnimationData.ParkourMode);
+            if (PM == 1 || PM == 2) return true;
+        }
+        return false;
+    }
+    bool IsWallJumpSample(FGhostReplayData& D, int I)
+    {
+        if (!IsJumpSample(D, I)) return false;
+        FGhostFrameSample A = D.Frames[I - 1]; FGhostFrameSample B = D.Frames[I];
+        int PMA = int(A.AnimationData.ParkourMode);
+        if (PMA == 1 || PMA == 2) return true;
+        float64 H0 = FlatSpeed(A); float64 H1 = FlatSpeed(B);
+        if (H0 > 300.0 && H1 > 300.0)
+        {
+            float64 Cross = A.Velocity.X * B.Velocity.Y - A.Velocity.Y * B.Velocity.X;
+            float64 Dot = A.Velocity.X * B.Velocity.X + A.Velocity.Y * B.Velocity.Y;
+            if (Math::Abs(Cross) / (H0 * H1) > 0.21 || Dot < 0.0) return true;
+            if (Math::Abs(H1 - H0) > 200.0) return true;
+        }
+        if (WallRunBefore(D, I - 1, 0.35) && JumpWithin(D, I, 0.50)) return true;
+        return false;
+    }
+    float64 FallingTimeBefore(FGhostReplayData& D, int I)
+    {
+        int J = I - 1;
+        if (J < 0 || J >= D.Frames.Num()) return 0;
+        FGhostFrameSample F = D.Frames[J];
+        if (!IsAirSample(F) || F.Velocity.Z >= 0) return 0;
+        float64 TEnd = F.TimeSeconds;
+        int K = J;
+        while (K > 0)
+        {
+            FGhostFrameSample P = D.Frames[K - 1];
+            if (!IsAirSample(P)) return TEnd - D.Frames[K].TimeSeconds;
+            if (P.Velocity.Z >= 0)
+            {
+                float64 Z0 = P.Velocity.Z; float64 Z1 = D.Frames[K].Velocity.Z;
+                float64 Span = D.Frames[K].TimeSeconds - P.TimeSeconds;
+                float64 Frac = (Z0 - Z1) > 0 ? Z0 / (Z0 - Z1) : 0.0;
+                return TEnd - (P.TimeSeconds + Span * Math::Clamp(Frac, 0.0, 1.0));
+            }
+            K--;
+            if (TEnd - D.Frames[K].TimeSeconds > 1.0) break;
+        }
+        return TEnd - D.Frames[K].TimeSeconds;
+    }
+    bool CoyoteArmed(FGhostReplayData& D, int I)
+    {
+        int Lo = Math::Max(0, I - 40);
+        for (int K = I - 1; K >= Lo; K--)
+        {
+            FGhostFrameSample F = D.Frames[K];
+            if (int(F.AnimationData.MovementMode) == 1) return true;
+            int PM = int(F.AnimationData.ParkourMode);
+            if (PM == 1 || PM == 2) return true;
+            if (IsJumpSample(D, K)) return false;
+        }
+        return false;
+    }
+    bool IsCoyoteJumpSample(FGhostReplayData& D, int I)
+    {
+        if (!IsJumpSample(D, I)) return false;
+        if (IsWallJumpSample(D, I)) return false;
+        FGhostFrameSample A = D.Frames[I - 1]; FGhostFrameSample B = D.Frames[I];
+        int PMA = int(A.AnimationData.ParkourMode);
+        if (PMA != 0 && PMA != 6 && PMA != 8) return false;
+        if (B.HopQuality > 0.005) return false;
+        if (JumpWithin(D, I, 0.50)) return false;
+        if (FallingTimeBefore(D, I) > 0.36) return false;
+        return CoyoteArmed(D, I);
+    }
+    bool RecentJumpKind(FGhostReplayData& D, int Idx, float64 Hold, bool bCoyote)
+    {
+        float64 T = D.Frames[Idx].TimeSeconds;
+        for (int K = Idx; K >= 0; K--)
+        {
+            if (T - D.Frames[K].TimeSeconds > Hold) break;
+            if (bCoyote ? IsCoyoteJumpSample(D, K) : IsWallJumpSample(D, K)) return true;
+        }
+        return false;
+    }
+    // A hop that counts for the flash: graded perfect by the game (HopQuality 1.0), or any graded hop that kept
+    // its speed (horizontal speed at the hop sample is not below the sample before).
+    bool IsGoodHop(FGhostReplayData& D, int Idx)
+    {
+        if (Idx < 0 || Idx >= D.Frames.Num())
+            return false;
+        float64 Q = D.Frames[Idx].HopQuality;
+        if (Q >= 0.999)
+            return true;
+        if (Q <= 0.0 || Idx == 0)
+            return false;
+        return FlatSpeed(D.Frames[Idx]) >= FlatSpeed(D.Frames[Idx - 1]) * 0.995;
+    }
+
+    float64 HopGateSpeed(FGhostReplayData& D, int Idx)
+    {
+        float64 S = D.Frames[Idx].Velocity.Size();
+        if (Idx > 0) S = Math::Max(S, D.Frames[Idx - 1].Velocity.Size());
+        return S;
+    }
+    // Same glint for both sides, whatever the theme: bright yellow.
+    FLinearColor HopFlashColour(FLinearColor Base)
+    {
+        return FLinearColor(1.0, 0.95, 0.1, 1.0);
+    }
+
+    // Word for a sampled frame with the recoverable extras (wall run ±0.1 s, launch held 0.3 s).
+    FString WordForAt(FGhostReplayData& D, int IdxIn)
+    {
+        int N = D.Frames.Num();
+        if (N <= 0)
+            return "";
+        int Idx = Math::Clamp(IdxIn, 0, N - 1);
+        FString W = WordFor(D.Frames[Idx]);
+        if (W == "AIR")
+        {
+            if (RecentLaunch(D, Idx, 0.3))
+                return "LAUNCH";
+            if (RecentJumpKind(D, Idx, 0.25, true))
+                return "COYOTE";
+            if (RecentJumpKind(D, Idx, 0.20, false))
+                return "WALLRUN";
+            if (NearWallRun(D, Idx, 0.1))
+                return "WALLRUN";
+        }
+        return W;
+    }
+
     // One picture of the watch (one ghost, or one half of two): the recording only has position and look
     // direction, so the camera gets a little of what the game's own camera does, worked out from the ghost's
     // own velocity: lean into sideways movement, wider field of view at speed, a dip on landing (with the
@@ -3643,6 +3871,24 @@ class UGvSubsystem : UScriptWorldSubsystem
             return;
         if (bTwo && !FrameAt(DataB, FrameB, ClockB, LocB, RotB))
             return;
+        // Perfect hop flash: HopQuality 1.0 is a perfect hop as graded by the game itself (no speed gate; the game only shows its feedback at landing speed
+        // 2600+ (ReportHopGrade), so keep the same gate. 0.3 s of ghost time on that sample.
+        if (DataA.Frames[FrameA].TimeSeconds != SeenFrameTA)
+        {
+            if (DataA.Frames[FrameA].TimeSeconds < SeenFrameTA)
+                HopFlashA = -100;
+            SeenFrameTA = DataA.Frames[FrameA].TimeSeconds;
+            if (IsGoodHop(DataA, FrameA))
+                HopFlashA = SeenFrameTA;
+        }
+        if (bTwo && DataB.Frames[FrameB].TimeSeconds != SeenFrameTB)
+        {
+            if (DataB.Frames[FrameB].TimeSeconds < SeenFrameTB)
+                HopFlashB = -100;
+            SeenFrameTB = DataB.Frames[FrameB].TimeSeconds;
+            if (IsGoodHop(DataB, FrameB))
+                HopFlashB = SeenFrameTB;
+        }
         FVector Eye = FVector(0, 0, 60);
         FVector EyeR = Eye;
         FHitResult Hit;
@@ -3706,6 +3952,8 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (bTwo)
             Screen.SetBar(bBLeft ? 0 : 1, ClockB / LenB, GvGold());
         bool bText = !Opt.bNoLabels && !Opt.bCinematic;
+        // Movement word only while the input viewers are shown (same test as the viewers themselves).
+        bool bWord = bTwo && !Opt.bCinematic && GI != nullptr && GI.IsInputViewerVisible();
         float64 SpA = ClockA >= LenA ? 0.0 : SpeedAt(DataA, FrameA, ClockA);
         float64 SpB = 0;
         if (bTwo)
@@ -3722,8 +3970,8 @@ class UGvSubsystem : UScriptWorldSubsystem
             {
                 if (bTwo)
                 {
-                    La += "\n" + SpeedText(SpA) + "  " + WordFor(DataA.Frames[FrameA]);
-                    Lb += "\n" + SpeedText(SpB) + "  " + WordFor(DataB.Frames[FrameB]);
+                    La += "\n" + SpeedText(SpA) + (bWord ? "  " + WordForAt(DataA, FrameA) : "");
+                    Lb += "\n" + SpeedText(SpB) + (bWord ? "  " + WordForAt(DataB, FrameB) : "");
                 }
                 else
                 {
@@ -3749,10 +3997,18 @@ class UGvSubsystem : UScriptWorldSubsystem
         Screen.Set(Screen.LabelL, bBLeft ? Lb : La, bBLeft ? GvGold() : GvBlue());
         Screen.Set(Screen.LabelR, bBLeft ? La : Lb, bBLeft ? GvBlue() : GvGold());
         bool bSpeed = bText && bHaveSpeedSlot;
-        FString WordL = bTwo ? "  " + WordFor(bBLeft ? DataB.Frames[FrameB] : DataA.Frames[FrameA]) : "";
-        FString WordR = bTwo ? "  " + WordFor(bBLeft ? DataA.Frames[FrameA] : DataB.Frames[FrameB]) : "";
-        Screen.Set(Screen.SpeedL, bSpeed ? SpeedText(bBLeft ? SpB : SpA) + WordL : "", bBLeft ? GvGold() : GvBlue());
-        Screen.Set(Screen.SpeedR, bSpeed && bTwo ? SpeedText(bBLeft ? SpA : SpB) + WordR : "", bBLeft ? GvBlue() : GvGold());
+        bool bFlashA = ClockA - HopFlashA >= 0.0 && ClockA - HopFlashA < 0.5;
+        bool bFlashB = bTwo && ClockB - HopFlashB >= 0.0 && ClockB - HopFlashB < 0.5;
+        FString WordL = bWord ? "  " + WordForAt(bBLeft ? DataB : DataA, bBLeft ? FrameB : FrameA) : "";
+        FString WordR = bWord ? "  " + WordForAt(bBLeft ? DataA : DataB, bBLeft ? FrameA : FrameB) : "";
+        FLinearColor ColL = bBLeft ? GvGold() : GvBlue();
+        FLinearColor ColR = bBLeft ? GvBlue() : GvGold();
+        if (bTwo && (bBLeft ? bFlashB : bFlashA))
+            ColL = HopFlashColour(ColL);
+        if (bTwo && (bBLeft ? bFlashA : bFlashB))
+            ColR = HopFlashColour(ColR);
+        Screen.Set(Screen.SpeedL, bSpeed ? SpeedText(bBLeft ? SpB : SpA) + WordL : "", ColL);
+        Screen.Set(Screen.SpeedR, bSpeed && bTwo ? SpeedText(bBLeft ? SpA : SpB) + WordR : "", ColR);
         Screen.SpeedL.SetVisibility(bSpeed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
         Screen.SpeedR.SetVisibility(bSpeed && bTwo ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
         if (!Opt.bCinematic)

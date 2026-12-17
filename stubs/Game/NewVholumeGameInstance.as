@@ -28,6 +28,9 @@ class UNewVholumeGameInstance : UVholumeGameInstance
     UFUNCTION(BlueprintPure)
     bool IsRunClockActive() const { return false; }
 
+    UFUNCTION(BlueprintPure)
+    bool IsInputViewerVisible() const { return false; }
+
     UFUNCTION()
     void PauseTimer() {}
 

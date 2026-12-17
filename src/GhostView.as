@@ -21,6 +21,7 @@ const float32 GV_KEEP_Y = 0.885;
 const int GV_OPTS = 9;
 const int GV_THEME_LINE = 7;
 const int GV_THEMES = 10;
+const float64 GV_SPEED_SCALE = 1.0;
 
 // Picture defaults (steps), chosen to look close to the game's own view. 0 is the plain capture.
 int GvLookDef(int S)
@@ -172,8 +173,6 @@ class UGvSave : USaveGame
     UPROPERTY()
     TArray<FString> MapIds;         // ... and the ws_<id> its ghosts carry (learned when the game shows it)
     UPROPERTY()
-    bool bNoCineFx = false;     // cinematic, one ghost: no extra camera movement (lean, wider field of view at speed, landing dip, lower eye in a slide)
-    UPROPERTY()
     bool bNoLabels = false;
     UPROPERTY()
     bool bStay = false;         // after watching: stay where you are instead of going back to the start
@@ -219,6 +218,20 @@ struct FGvGhost
     FString Key;
     int Age = 0;        // place in the first-seen order (higher = newer)
 }
+
+// One picture's camera-feel state (smoothed, one per side of the watch).
+struct FGvCine
+{
+    float64 Last = 0;
+    float64 Roll = 0;
+    float64 Fov = 100;
+    float64 Eye = 0;
+    float64 LandAt = -10;
+    float64 LandAmt = 0;
+    int Ix = 0;
+    bool bAir = false;
+    bool bSlide = false;
+};
 
 // A camera that follows one recording.
 UCLASS()
@@ -450,9 +463,9 @@ class UGvOptions : UGvWidget
     void Build(UObject Owner)
     {
         MakeRoot();
-        UCanvasPanel P = Centered(560, 630);
+        UCanvasPanel P = Centered(560, 636);
         Panel = P;
-        DragHit(P, Owner, n"OnDragOpts", 560, 630);
+        DragHit(P, Owner, n"OnDragOpts", 560, 636);
         AddMoveButtons(P, Owner, n"OnMoveOpts", n"OnMoveCancelO", 200, 16, 560);
         Text(P, "SETTINGS", 20, GvWhite(), 24, 16);
         Text(P, "Click a line to change it.", 11, GvGrey(), 26, 50);
@@ -515,12 +528,15 @@ class UGvScreen : UGvWidget
     UImage PicR;
     UTextBlock LabelL;
     UTextBlock LabelR;
+    UTextBlock SpeedL;
+    UTextBlock SpeedR;
     UTextBlock Help;
     TArray<UImage> BarFill;     // 0 left, 1 right
     TArray<UImage> BarBack;
     TArray<float> BarX0;
     TArray<float> BarX1;
     float BarY = 1;
+    float PicBottom = 1;        // where the pictures end (fraction of screen height)
 
     // bTwo: two pictures side by side. bFill: each picture fills its half (cropped) instead of a 16:9 box.
     void Build(UTextureRenderTarget2D RL, UTextureRenderTarget2D RR, bool bTwo, bool bFill, bool bCine = false)
@@ -530,6 +546,7 @@ class UGvScreen : UGvWidget
         Back.SetColorAndOpacity(FLinearColor(0, 0, 0, 1));
         float Y0 = (bTwo && !bFill) ? 0.25 : 0.0;
         float Y1 = bTwo ? ((!bFill) ? 0.75 : 0.8) : 1.0;     // one ghost: the whole screen
+        PicBottom = Y1;
         Place(Root.AddChildToCanvas(Back), 0, 1, 0, 1);
         PicL = Pic(RL);
         Place(Root.AddChildToCanvas(PicL), 0, bTwo ? 0.5 : 1.0, Y0, Y1);
@@ -547,19 +564,48 @@ class UGvScreen : UGvWidget
         LabelL = Label(0, Y0);
         LabelR = Label(0.5, Y0);
         LabelR.SetVisibility(bTwo ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+        SpeedL = Text(Root, "", 30, GvBlue(), 0, 0);
+        SpeedR = Text(Root, "", 30, GvGold(), 0, 0);
+        SpeedL.SetVisibility(ESlateVisibility::Collapsed);
+        SpeedR.SetVisibility(ESlateVisibility::Collapsed);
         Help = Text(Root, "", 12, FLinearColor(1, 1, 1, 0.5), 0, 0);
         UCanvasPanelSlot HS = Cast<UCanvasPanelSlot>(Help.Slot);
         FAnchors B;
-        B.Minimum = FVector2D(0.5, Y0);
-        B.Maximum = FVector2D(0.5, Y0);
+        B.Minimum = FVector2D(0.5, 1.0);
+        B.Maximum = FVector2D(0.5, 1.0);
         HS.SetAnchors(B);
-        HS.SetPosition(FVector2D(-55, -26));
+        HS.SetPosition(FVector2D(-55, -30));
         if (bCine)
         {
-            AddBar(0.08, 0.92);      // our own thin timeline, only shown while paused / after a playback key
+            // our own thin timeline, only shown while paused / after a playback key
+            if (bTwo)
+            {
+                AddBar(0.08, 0.46);
+                AddBar(0.54, 0.92);
+            }
+            else
+                AddBar(0.08, 0.92);
             ShowBars(false);
         }
         SetVisibility(ESlateVisibility::HitTestInvisible);
+    }
+
+    // Add a cloned native input viewer to this screen, anchored at the bottom of one half (above the speed line).
+    void AddInputViewer(UInputViewer V, bool bRight)
+    {
+        if (V == nullptr || Root == nullptr)
+            return;
+        UCanvasPanelSlot S = Root.AddChildToCanvas(V);
+        if (S == nullptr)
+            return;
+        FAnchors A;
+        A.Minimum = FVector2D(bRight ? 0.75 : 0.25, PicBottom);
+        A.Maximum = A.Minimum;
+        S.SetAnchors(A);
+        S.SetAlignment(FVector2D(1.0, 1.0));
+        S.SetPosition(FVector2D(280, 0));
+        S.SetSize(FVector2D(700, 400));
+        V.SetVisibility(ESlateVisibility::HitTestInvisible);
     }
 
     void ShowBars(bool bShow)
@@ -602,7 +648,7 @@ class UGvScreen : UGvWidget
         A.Minimum = FVector2D(BarX0[i], BarY);
         A.Maximum = FVector2D(BarX0[i] + (BarX1[i] - BarX0[i]) * P, BarY);
         S.SetAnchors(A);
-        S.SetOffsets(FMargin(20, -26, 20 - 40 * P, 8));
+        S.SetOffsets(FMargin(20, -26, 40 * P - 20, 8));
         BarFill[i].SetColorAndOpacity(C);
     }
 
@@ -635,12 +681,34 @@ class UGvScreen : UGvWidget
     }
 }
 
+// A tiny widget above the cloned input viewers: its Tick runs after theirs, so it can set their
+// state after the viewer's own tick has reset it.
+UCLASS()
+class UGvInputDriver : UGvWidget
+{
+    void Build()
+    {
+        MakeRoot();
+        SetVisibility(ESlateVisibility::HitTestInvisible);
+    }
+
+    UFUNCTION(BlueprintOverride)
+    void Tick(FGeometry MyGeometry, float InDeltaTime)
+    {
+        UGvSubsystem S = UGvSubsystem::Get();
+        if (S != nullptr)
+            S.DriveInputs();
+    }
+}
+
 UCLASS()
 class UGvSubsystem : UScriptWorldSubsystem
 {
     FString Map;
     FString MapRaw;     // workshop maps: ghosts name the level ws_<id>, while Map is the map's title
     UGvSave Opt;
+    bool bOptDirty = false;     // note changed in memory, not saved yet
+    float64 NoteDirtyAt = 0;
 
     // keep button
     UGvKeep Keep;
@@ -667,16 +735,8 @@ class UGvSubsystem : UScriptWorldSubsystem
     FGhostReplayData DataA;
     FGhostReplayData DataB;
     bool bTwo = false;
-    float64 CineLast = 0;
-    float64 CineRoll = 0;
-    float64 CineFov = 100;
-    float64 CineEye = 0;
-    float64 CineLandAt = -10;
-    float64 CineLandAmt = 0;
-    float64 CineVz = 0;
-    bool bCineAir = false;
-    bool bCineSlide = false;
-    int CineIx = 0;
+    FGvCine CineL;             // camera feel of the left picture
+    FGvCine CineR;             // camera feel of the right picture (two ghosts)
     float64 LastMoveReal = 0;   // cinematic: when the ghost clock last moved
     float64 PrevClock = -1;
     float64 BarUntil = -1;      // cinematic: show our timeline until then
@@ -684,6 +744,8 @@ class UGvSubsystem : UScriptWorldSubsystem
     int FrameB = 0;
     float64 LenA = 0;
     float64 LenB = 0;
+    float64 ExactA = 0;         // exact ghost time shown in the name
+    float64 ExactB = 0;
     float64 Clock = 0;
     float64 LastReal = 0;
     bool bPaused = false;
@@ -700,6 +762,43 @@ class UGvSubsystem : UScriptWorldSubsystem
     AGvCam CamL;
     AGvCam CamR;
     UGvScreen Screen;
+    // Two-ghost watch: our two native input viewer clones (made once per watch) and the game's own viewer.
+    UInputViewer ViewGame;
+    UInputViewer ViewL;
+    UInputViewer ViewR;
+    ESlateVisibility VisViewGame;
+    bool bViewGameHidden = false;
+    UGvInputDriver InDrv;
+    TArray<UTextBlock> KeysL;
+    TArray<FSlateColor> KeyColsL;
+    TArray<UTextBlock> KeysR;
+    TArray<FSlateColor> KeyColsR;
+    int LastKL = 0;
+    int LastKR = 0;
+    float64 NextViewTry = 0;
+    bool bViewersShown = false;
+    UTextureRenderTarget2D RT_L;
+    UTextureRenderTarget2D RT_R;
+    bool AppliedFill = false;      // layout the screen was built with
+    bool AppliedCine = false;
+    float64 AppliedFov = 0;    // field of view last set on the cameras
+    // Game HUD speedometer hidden while watching (re-found by name; no stored widget pointers).
+    bool bHudSpeedHidden = false;
+    ESlateVisibility VisHudSpeed;
+    bool bHaveSpeedSlot = false;
+    bool bSpeedSpotPlaced = false;
+    FAnchors HudSpeedAnchors;
+    FVector2D HudSpeedAlign;
+    FVector2D HudSpeedPos;
+    FSlateFontInfo HudSpeedFont;
+    float64 NextHudTry = 0;
+    // Two-ghost watch: game HUD pieces hidden (re-found by name; no stored widget pointers).
+    bool bHudTimerHidden = false;
+    bool bHudSpeedoHidden = false;
+    bool bHudWatchHidden = false;
+    ESlateVisibility VisHudTimer;
+    ESlateVisibility VisHudSpeedo;
+    ESlateVisibility VisHudWatch;
     TArray<bool> KeyWas;
 
     UFUNCTION(BlueprintOverride)
@@ -717,7 +816,9 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     void SaveOpt()
     {
-        Gameplay::SaveGameToSlot(Opt, "GhostViewSettings", 0);
+        bOptDirty = false;
+        if (!Gameplay::SaveGameToSlot(Opt, "GhostViewSettings", 0))
+            Say("Settings could not be saved.");
     }
 
     // ------------------------------------------------------------------ files
@@ -735,9 +836,21 @@ class UGvSubsystem : UScriptWorldSubsystem
         EEasyJsonCompressionFormat Fmt = GS.DetectCompressionFormatFromPath(Dir + "/watch.json.gz", Ignored);
         if (!GS.SaveReplayDataWithOptionalCompression(G, Base, Fmt))
             return "";
-        // Use whatever name the game actually wrote (only files the game can find count).
+        // Only the file we just wrote counts: an older leftover must never win (#27).
         TArray<FString> Have = GS.FindAllJsonFilesRecursive(Dir);
-        return Have.Num() > 0 ? Have[0] : "";      // the folder only ever holds this one file
+        FString Gz = Dir + "/watch.json.gz";
+        FString Plain = Dir + "/watch.json.json";
+        for (int i = 0; i < Have.Num(); i++)
+        {
+            if (Have[i] == Gz)
+                return Have[i];
+        }
+        for (int i = 0; i < Have.Num(); i++)
+        {
+            if (Have[i] == Plain)
+                return Have[i];
+        }
+        return "";
     }
 
     FString KeptDir()
@@ -780,18 +893,54 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     // Exact times of the leaderboard rows on screen (#95). A ghost downloaded from the board only has its duration in
     // 0.05 s steps, but the game's leaderboard rows hold the exact time. Rows are remembered by run id, by name + step
-    // and by step alone; a ghost is matched to a row the same ways.
+    // and by step alone; a ghost is matched to a row the same ways. Every row also carries its board (level + mode
+    // flags) and rows of another map are dropped (#22).
     TArray<FString> BoardIds;
+    TArray<FString> BoardIdBoards;
     TArray<float64> BoardIdTimes;
     TArray<FString> BoardNames;
+    TArray<FString> BoardNameBoards;
     TArray<float64> BoardNameTimes;
     TArray<int> BoardSteps;
+    TArray<FString> BoardStepBoards;
     TArray<float64> BoardStepTimes;
+    FString BoardMap;
     float64 NextBoardScan = 0;
 
     int StepOf(float64 T)
     {
         return Math::FloorToInt(T * 20.0 + 0.0001);
+    }
+
+    // Same rules as SameMap, for a bare level name from a leaderboard row.
+    bool LevelIsHere(FString Lv)
+    {
+        if (Lv.Len() == 0)
+            return true;
+        if (Lv == Map || Lv == MapRaw)
+            return true;
+        if (Opt != nullptr)
+        {
+            int Known = Opt.MapTitles.FindIndex(Map);
+            if (Known >= 0 && Known < Opt.MapIds.Num() && Opt.MapIds[Known] == Lv)
+                return true;
+        }
+        UGhostReplaySubsystem GS = GetGhostReplaySubsystem();
+        if (GS == nullptr)
+            return false;
+        FString Slot0 = GS.GetSlotTargetLevelInternal(0);
+        FString Remote = GS.GetRemoteGhostKeyForCurrentLevel();
+        return Lv.Len() > 3 && Lv.Contains("ws_") && (Slot0 == Lv || Remote.Contains(Lv));
+    }
+
+    FString BoardOf(ULeaderboardRowData Row)
+    {
+        FString Lv = Row.LeaderboardRowData.LevelName;
+        bool bRoberta = Row.LeaderboardRowData.IsRobertaMode;
+        bool bAll = Row.LeaderboardRowData.IsAllObjects;
+        FString Rb = bRoberta ? "1" : "0";
+        FString Ra = bAll ? "1" : "0";
+        return f"{Lv}|{Rb}|{Ra}";
     }
 
     void ScanBoard()
@@ -800,6 +949,20 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (Now < NextBoardScan)
             return;
         NextBoardScan = Now + 3.0;
+        if (BoardMap != Map)
+        {
+            // a new world/map: forget the old rows
+            BoardMap = Map;
+            BoardIds.Empty();
+            BoardIdBoards.Empty();
+            BoardIdTimes.Empty();
+            BoardNames.Empty();
+            BoardNameBoards.Empty();
+            BoardNameTimes.Empty();
+            BoardSteps.Empty();
+            BoardStepBoards.Empty();
+            BoardStepTimes.Empty();
+        }
         TArray<UUserWidget> Ws;
         Widget::GetAllWidgetsOfClass(Ws, UUserWidget::StaticClass(), false);
         for (int w = 0; w < Ws.Num(); w++)
@@ -822,28 +985,40 @@ class UGvSubsystem : UScriptWorldSubsystem
                     float64 Sec = Row.LeaderboardRowData.Time.TotalSeconds;
                     if (Sec <= 0)
                         continue;
+                    if (!LevelIsHere(Row.LeaderboardRowData.LevelName))
+                        continue;               // a row of another map is never remembered
+                    FString Board = BoardOf(Row);
                     int Step = StepOf(Sec);
                     FString Id = Row.LeaderboardRowData.SpeedrunId;
                     if (Id.Len() > 0 && !BoardIds.Contains(Id))
                     {
                         BoardIds.Add(Id);
+                        BoardIdBoards.Add(Board);
                         BoardIdTimes.Add(Sec);
                     }
                     FString Nm = Row.LeaderboardRowData.Name + f"|{Step}";
-                    if (!BoardNames.Contains(Nm))
+                    bool bHaveName = false;
+                    for (int n = 0; n < BoardNames.Num(); n++)
+                    {
+                        if (BoardNames[n] == Nm && BoardNameBoards[n] == Board)
+                            bHaveName = true;
+                    }
+                    if (!bHaveName)
                     {
                         BoardNames.Add(Nm);
+                        BoardNameBoards.Add(Board);
                         BoardNameTimes.Add(Sec);
                     }
                     bool bHave = false;
                     for (int s = 0; s < BoardSteps.Num(); s++)
                     {
-                        if (BoardSteps[s] == Step && Math::Abs(BoardStepTimes[s] - Sec) < 0.0005)
+                        if (BoardSteps[s] == Step && BoardStepBoards[s] == Board && Math::Abs(BoardStepTimes[s] - Sec) < 0.0005)
                             bHave = true;
                     }
                     if (!bHave)
                     {
                         BoardSteps.Add(Step);
+                        BoardStepBoards.Add(Board);
                         BoardStepTimes.Add(Sec);
                     }
                 }
@@ -857,21 +1032,43 @@ class UGvSubsystem : UScriptWorldSubsystem
         int Ix = RunId.Len() > 0 ? BoardIds.FindIndex(RunId) : -1;
         if (Ix >= 0 && Math::Abs(BoardIdTimes[Ix] - Dur) < 0.12)
             return BoardIdTimes[Ix];
+        FString GhostBoard = Ix >= 0 ? BoardIdBoards[Ix] : "";   // the run id names the board
         int Step = Math::RoundToInt(Dur * 20.0);
         for (int d = 0; d <= 1; d++)
         {
-            int Nx = BoardNames.FindIndex(Who + f"|{Step - d}");
-            if (Nx >= 0 && Math::Abs(BoardNameTimes[Nx] - Dur) < 0.12)
+            FString Key = Who + f"|{Step - d}";
+            int Nx = -1;
+            for (int n = 0; n < BoardNames.Num(); n++)
+            {
+                if (BoardNames[n] != Key || Math::Abs(BoardNameTimes[n] - Dur) >= 0.12)
+                    continue;
+                if (GhostBoard.Len() > 0 && BoardNameBoards[n] != GhostBoard)
+                    continue;
+                if (Nx >= 0 && BoardNameBoards[Nx] != BoardNameBoards[n])
+                {
+                    Nx = -2;                // two boards, same name and step: no answer
+                    break;
+                }
+                Nx = n;
+            }
+            if (Nx >= 0)
                 return BoardNameTimes[Nx];
         }
         int Hits = 0;
         float64 Found = -1;
+        FString Only = "";
         for (int s = 0; s < BoardSteps.Num(); s++)
         {
             if ((BoardSteps[s] == Step || BoardSteps[s] == Step - 1) && Math::Abs(BoardStepTimes[s] - Dur) < 0.12)
             {
+                if (GhostBoard.Len() > 0 && BoardStepBoards[s] != GhostBoard)
+                    continue;
                 Hits++;
                 Found = BoardStepTimes[s];
+                if (Only.Len() == 0)
+                    Only = BoardStepBoards[s];
+                else if (Only != BoardStepBoards[s])
+                    Hits = 99;              // rows from two boards: do not guess
             }
         }
         return Hits == 1 ? Found : -1.0;
@@ -1122,6 +1319,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (PC == nullptr)
             return;
         float64 Now = Gameplay::GetRealTimeSeconds();
+        FlushOpt(false);          // at most one save per typing burst, not per keystroke
         DragTick(PC);
         if (bWatching)
         {
@@ -1287,19 +1485,13 @@ class UGvSubsystem : UScriptWorldSubsystem
         TArray<FString> Down = GS.FindAllJsonFilesRecursive(GS.GetDownloadedGhostDirectory());
         Down.Append(WorkshopLocal(GS));
         // Each file is read once and remembered: this runs again and again while a menu is open, and loading
-        // every downloaded ghost each time made the menus slow. At most one new file is read per call.
-        bool bLoadedOne = false;
+        // every downloaded ghost each time made the menus slow. One new file per call: the button stays hidden
+        // until the whole folder is known, so it never offers a ghost from a half-read list.
         for (int f = 0; f < Down.Num(); f++)
         {
             int At = DownPaths.FindIndex(Down[f]);
             if (At < 0)
             {
-                if (bLoadedOne)
-                {
-                    NextKeepScan = 0;       // the rest on the next frames
-                    continue;
-                }
-                bLoadedOne = true;
                 FGhostReplayData G;
                 FString R = "";
                 FString E = "";
@@ -1310,19 +1502,61 @@ class UGvSubsystem : UScriptWorldSubsystem
                 DownRuns.Add(bUsable ? G.Metadata.RunId : "");
                 DownWho.Add(bUsable ? G.Metadata.PlayerName : "");
                 DownDur.Add(bUsable ? GhostSeconds(G) : 0.0);
-                At = DownPaths.Num() - 1;
+                NextKeepScan = 0;       // one file per call: offer nothing until every file is read
+                return;
             }
-            if (DownKeys[At].Len() == 0 || KeptKeys.Contains(DownKeys[At]))
-                continue;
-            KeepPath = Down[f];
-            if (Keep != nullptr)
-            {
-                float64 Bx = BoardExact(DownRuns[At], DownWho[At], DownDur[At]);
-                FString T = TimeText(Bx > 0 ? Bx : DownTimes[At]);
-                Keep.Set(Keep.Label, f"keep ghost   {T}", FLinearColor(1, 1, 1, 0.4));
-            }
-            return;
         }
+        // Every downloaded ghost is known: offer the one on screen, else the first free one.
+        float64 Shown = ShownTime();
+        int Pick = -1;
+        int Fallback = -1;
+        bool bShownKept = false;
+        for (int f = 0; f < Down.Num(); f++)
+        {
+            int At = DownPaths.FindIndex(Down[f]);
+            if (At < 0 || DownKeys[At].Len() == 0)
+                continue;
+            bool bKept = KeptKeys.Contains(DownKeys[At]);
+            if (IsShown(At, Shown))
+            {
+                if (bKept)
+                    bShownKept = true;
+                else if (Pick < 0)
+                    Pick = At;
+            }
+            if (!bKept && Fallback < 0)
+                Fallback = At;
+        }
+        if (Pick < 0)
+        {
+            if (bShownKept)
+                return;         // the ghost on screen is kept already: offer nothing rather than another ghost
+            Pick = Fallback;
+        }
+        if (Pick < 0)
+            return;
+        KeepPath = DownPaths[Pick];
+        if (Keep != nullptr)
+        {
+            float64 Bx = IsShown(Pick, Shown) ? Shown : BoardExact(DownRuns[Pick], DownWho[Pick], DownDur[Pick]);
+            FString T = TimeText(Bx > 0 ? Bx : DownTimes[Pick]);
+            Keep.Set(Keep.Label, f"keep ghost   {T}", FLinearColor(1, 1, 1, 0.4));
+        }
+    }
+
+    // The exact time of the ghost the game's ghost viewer is showing right now, or -1 when it shows none.
+    float64 ShownTime()
+    {
+        UNewVholumeGameInstance GI = Cast<UNewVholumeGameInstance>(Gameplay::GetGameInstance());
+        if (GI == nullptr || !GI.IsInGhostReplayPOV())
+            return -1;
+        return GI.GetGhostPOVTotalDuration();
+    }
+
+    // True when a downloaded file is the ghost on screen: its duration (0.05 s steps) matches the shown one.
+    bool IsShown(int At, float64 Shown)
+    {
+        return Shown > 0 && DownDur[At] > 0 && Math::Abs(DownDur[At] - Shown) < 0.06;
     }
 
     // True when a ghost belongs to the map we are in. Workshop maps: the ghost's level is ws_<id> while the level here
@@ -1333,7 +1567,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (Lv == Map || Lv == MapRaw)
             return true;
         int Known = Opt.MapTitles.FindIndex(Map);
-        if (Known >= 0 && Opt.MapIds[Known] == Lv)
+        if (Known >= 0 && Known < Opt.MapIds.Num() && Opt.MapIds[Known] == Lv)   // old or hand-edited save: lists out of step
             return true;
         FString Slot0 = GS.GetSlotTargetLevelInternal(0);
         FString Remote = GS.GetRemoteGhostKeyForCurrentLevel();
@@ -1380,7 +1614,7 @@ class UGvSubsystem : UScriptWorldSubsystem
             return false;
         FString Dir = KeptDir();
         GS.EnsureDirectoryExists(Dir);
-        FString Who = G.Metadata.PlayerName.Replace(" ", "_").Replace("/", "_").Replace("\\", "_").Replace(":", "_").Replace("*", "_").Replace("?", "_");
+        FString Who = G.Metadata.PlayerName.Replace(" ", "_").Replace("/", "_").Replace("\\", "_").Replace(":", "_").Replace("*", "_").Replace("?", "_").Replace("|", "_").Replace("\"", "_").Replace("<", "_").Replace(">", "_");
         float64 Exact = GhostSecondsAt(G, Path);
         ScanBoard();
         float64 Bx = BoardExact(G.Metadata.RunId, G.Metadata.PlayerName, GhostSeconds(G));
@@ -1390,6 +1624,20 @@ class UGvSubsystem : UScriptWorldSubsystem
         // The game's save swaps the last extension for ".gz" (X.json -> X.gz), and its file search only finds
         // .json / .json.gz: so hand it X.json.json, which comes out as X.json.gz.
         FString Base = f"{Dir}/{Who}_{Ms}.json.json";
+        // Two different ghosts can share a name: same player name and same time (a tie, two players called
+        // the same, or names that clean up to the same text). The second keep would overwrite the first, so
+        // when that name is already taken add the run id to tell the files apart.
+        TArray<FString> Kept = GS.FindAllJsonFilesRecursive(Dir);
+        for (int k = 0; k < Kept.Num(); k++)
+        {
+            if (Kept[k].Contains(f"{Who}_{Ms}.json"))
+            {
+                FString Tag = G.Metadata.RunId.Replace("-", "");
+                if (Tag.Len() > 0)
+                    Base = f"{Dir}/{Who}_{Ms}_{Tag}.json.json";
+                break;
+            }
+        }
         FString Ignored = "";
         EEasyJsonCompressionFormat Fmt = GS.DetectCompressionFormatFromPath(Base + ".gz", Ignored);
         if (!GS.SaveReplayDataWithOptionalCompression(G, Base, Fmt))
@@ -1429,7 +1677,13 @@ class UGvSubsystem : UScriptWorldSubsystem
         }
         bPickerOpen = bOpen;
         if (!bOpen)
+        {
+            FlushOpt(true);
+            bWatchMenu = false;
+            if (MoveWho != 0)
+                CancelMove();
             SetOptions(false);
+        }
         if (!bOpen && bSlotUsed)
         {
             bSlotUsed = false;
@@ -1437,6 +1691,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         }
         if (bOpen)
         {
+            HideKeep();
             ScanGhosts();
             Top = 0;
             RefreshPicker();
@@ -1501,6 +1756,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         }
         bWatchMenu = true;
         bPickerOpen = true;
+        HideKeep();
         ScanGhosts();
         Top = 0;
         RefreshPicker();
@@ -1522,8 +1778,11 @@ class UGvSubsystem : UScriptWorldSubsystem
     void CloseWatchMenu()
     {
         APlayerController PC = Gameplay::GetPlayerController(0);
+        FlushOpt(true);
         bWatchMenu = false;
         bPickerOpen = false;
+        if (MoveWho != 0)
+            CancelMove();
         SetOptions(false);
         if (Picker != nullptr)
         {
@@ -1558,6 +1817,13 @@ class UGvSubsystem : UScriptWorldSubsystem
         DragWho = Who;
         DragFrom = Who == 1 ? PickerOff : OptOff;
         DragLast = -1;
+    }
+
+    // The faint keep button is hidden while the list or a watch is open.
+    void HideKeep()
+    {
+        if (Keep != nullptr)
+            Keep.SetVisibility(ESlateVisibility::Collapsed);
     }
 
     // Move button: arrow keys move the window, Save (or Enter) keeps the place, Cancel puts it back.
@@ -1821,6 +2087,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (PC.WasInputKeyJustPressed(EKeys::Enter) || PC.WasInputKeyJustPressed(EKeys::Escape))
         {
             bTyping = false;
+            FlushOpt(true);
             return true;
         }
         if (PC.WasInputKeyJustPressed(EKeys::BackSpace) && Typed.Len() > 0)
@@ -1832,6 +2099,35 @@ class UGvSubsystem : UScriptWorldSubsystem
                 Typed += bShift ? TypeChars[k].ToUpper() : TypeChars[k];
         }
         return true;
+    }
+
+    // Writes one note into the settings in memory; the disk save is deferred (see FlushOpt).
+    void StoreNote(FString Key, FString Text)
+    {
+        int i = Opt.NoteKeys.FindIndex(Key);
+        if (i >= 0)
+        {
+            Opt.NoteKeys.RemoveAt(i);
+            if (i < Opt.NoteTexts.Num())
+                Opt.NoteTexts.RemoveAt(i);
+        }
+        if (Text.Len() > 0)
+        {
+            Opt.NoteKeys.Add(Key);
+            Opt.NoteTexts.Add(Text);
+        }
+        bOptDirty = true;
+        NoteDirtyAt = Gameplay::GetRealTimeSeconds();
+    }
+
+    // Saves at most once per typing burst: after 1 s idle, or at once when the note is finished or the list closes.
+    void FlushOpt(bool bForce)
+    {
+        if (!bOptDirty)
+            return;
+        if (!bForce && Gameplay::GetRealTimeSeconds() - NoteDirtyAt < 1.0)
+            return;
+        SaveOpt();
     }
 
     // The note area sits at the right of the picked row while exactly one ghost is picked.
@@ -1847,8 +2143,15 @@ class UGvSubsystem : UScriptWorldSubsystem
         Cv.SetVisibility(bShow ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
         if (!bShow)
         {
-            NoteKey = "";
-            bTyping = false;
+            // The row is only scrolled out of view (or the settings are open): keep the note
+            // being typed and save the buffer instead of dropping it.
+            if (NoteKey.Len() > 0 && Typed != NoteOf(NoteKey))
+                StoreNote(NoteKey, Typed);
+            if (A < 0 || bOptionsOpen)
+            {
+                NoteKey = "";
+                bTyping = false;
+            }
             return;
         }
         Cast<UCanvasPanelSlot>(Cv.Slot).SetPosition(FVector2D(GV_W - 16 - 270, GV_ROW_Y + Row * GV_ROW_H - 3));
@@ -1860,20 +2163,7 @@ class UGvSubsystem : UScriptWorldSubsystem
             bTyping = false;
         }
         if (Typed != NoteOf(Key))
-        {
-            int i = Opt.NoteKeys.FindIndex(Key);
-            if (i >= 0)
-            {
-                Opt.NoteKeys.RemoveAt(i);
-                Opt.NoteTexts.RemoveAt(i);
-            }
-            if (Typed.Len() > 0)
-            {
-                Opt.NoteKeys.Add(Key);
-                Opt.NoteTexts.Add(Typed);
-            }
-            SaveOpt();
-        }
+            StoreNote(Key, Typed);
         if (Typed.Len() == 0 && !bTyping)
             Picker.Set(Picker.NoteTx, "new route", FLinearColor(1, 1, 1, 0.25));
         else
@@ -1904,6 +2194,7 @@ class UGvSubsystem : UScriptWorldSubsystem
             PathA = P;
         else
             PathB = P;
+        CalNote = "";
         RefreshPicker();
     }
 
@@ -1940,7 +2231,13 @@ class UGvSubsystem : UScriptWorldSubsystem
             return;
         bLive = !bLive;
         CalNote = "";
-        if (bLive && IndexOf(PathA) >= 0 && IndexOf(PathB) >= 0 && LoadData(PathA, DataA) && LoadData(PathB, DataB))
+        if (bLive && bWatching)
+        {
+            // Do not reload the picked ghosts into the running watch: compare the ghosts on screen.
+            if (bTwo)
+                Calibrate();
+        }
+        else if (bLive && IndexOf(PathA) >= 0 && IndexOf(PathB) >= 0 && LoadData(PathA, DataA) && LoadData(PathB, DataB))
             Calibrate();
         RefreshPicker();
     }
@@ -2106,14 +2403,16 @@ class UGvSubsystem : UScriptWorldSubsystem
             return LenB - LenA;
         if (bSideA)
         {
-            float64 M = MapAt(MapA, DataA, ClockA);
+            float64 T = Math::Min(ClockA, LenA);
+            float64 M = MapAt(MapA, DataA, T);
             if (M >= 0)
-                LastA = M - ClockA;
+                LastA = M - T;
             return LastA;
         }
-        float64 M = MapAt(MapB, DataB, ClockB);
-        if (M >= 0)
-            LastB = ClockB - M;
+        float64 T2 = Math::Min(ClockB, LenB);
+        float64 M2 = MapAt(MapB, DataB, T2);
+        if (M2 >= 0)
+            LastB = T2 - M2;
         return LastB;
     }
 
@@ -2204,7 +2503,13 @@ class UGvSubsystem : UScriptWorldSubsystem
         }
         bOptionsOpen = bOpen;
         if (Options != nullptr)
+        {
             Options.SetVisibility(bOpen ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+            if (!bOpen && Options.Drop != nullptr)
+                Options.Drop.SetVisibility(ESlateVisibility::Collapsed);
+        }
+        if (!bOpen && MoveWho == 2)
+            CancelMove();
         if (bOpen)
             RefreshOptions();
     }
@@ -2218,7 +2523,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (i == 3) return Opt.bNoLabels ? "Names and times:  hidden" : "Names and times:  shown";
         if (i == 4) return Opt.bShowCp ? "Compare checkpoints:  shown" : "Compare checkpoints:  hidden (live difference only)";
         if (i == 5) return Opt.bCinematic ? "Cinematic:  on (just the picture; timeline when paused)" : "Cinematic:  off";
-        if (i == 6) return Opt.bNoCineFx ? "Cinematic camera feel:  off" : "Cinematic camera feel:  on (one ghost)";
+        if (i == 6) return Opt.bStay ? "After watching:  stay where you are" : "After watching:  go back to the start";
         if (i == GV_THEME_LINE) return "Theme:  " + GvThemeName(Opt.Theme) + "   v";
         return "Reset all settings to default";
     }
@@ -2351,7 +2656,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (i == 3) Opt.bNoLabels = !Opt.bNoLabels;
         if (i == 4) Opt.bShowCp = !Opt.bShowCp;
         if (i == 5) Opt.bCinematic = !Opt.bCinematic;
-        if (i == 6) Opt.bNoCineFx = !Opt.bNoCineFx;
+        if (i == 6) Opt.bStay = !Opt.bStay;
         if (i == GV_THEME_LINE)
         {
             bool bShow = Options.Drop.GetVisibility() == ESlateVisibility::Collapsed;
@@ -2370,6 +2675,8 @@ class UGvSubsystem : UScriptWorldSubsystem
             SaveOpt();
             ApplyLook(CamL);
             ApplyLook(CamR);
+            bOffInit = false;
+            SortGhosts();
             Rebuild();
             return;
         }
@@ -2386,6 +2693,7 @@ class UGvSubsystem : UScriptWorldSubsystem
     UFUNCTION() void OnOpt6() { ChangeOpt(6); }
     UFUNCTION() void OnOpt7() { ChangeOpt(7); }
     UFUNCTION() void OnOpt8() { ChangeOpt(8); }
+    UFUNCTION() void OnOpt9() { ChangeOpt(9); }
     UFUNCTION() void OnTheme0() { SetTheme(0); }
     UFUNCTION() void OnTheme1() { SetTheme(1); }
     UFUNCTION() void OnTheme2() { SetTheme(2); }
@@ -2429,9 +2737,27 @@ class UGvSubsystem : UScriptWorldSubsystem
         return GS != nullptr && GS.LoadReplayFromFile(Path, Out, R, E) && Out.Frames.Num() >= 2;
     }
 
+    // Render target height for a two-ghost half, from the box aspect (so fill does not stretch the picture).
+    int TwoH(int W)
+    {
+        int VX = 0;
+        int VY = 0;
+        APlayerController PC = Gameplay::GetPlayerController(0);
+        if (PC != nullptr)
+            PC.GetViewportSize(VX, VY);
+        float64 Frac = Opt.bFill ? 0.8 : 0.5;
+        if (VX > 0 && VY > 0)
+        {
+            float64 Hf = float64(W) * Frac * float64(VY) / (0.5 * float64(VX));
+            return Math::Clamp(Math::RoundToInt(Hf), 16, 4096);
+        }
+        return Opt.bFill ? 864 : 540;
+    }
+
     void StartWatch()
     {
         bSlotUsed = false;      // starting a watch closes the list: that must not empty the slot again
+        NextGhostScan = 0;      // scan on the first POV frame, then once a second
         int A = IndexOf(PathA);
         int B = IndexOf(PathB);
         if (A < 0)
@@ -2449,6 +2775,8 @@ class UGvSubsystem : UScriptWorldSubsystem
             Calibrate();
         LenA = DataA.Frames[DataA.Frames.Num() - 1].TimeSeconds;
         LenB = bTwo ? DataB.Frames[DataB.Frames.Num() - 1].TimeSeconds : 0.0;
+        ExactA = Ghosts[A].Time;
+        ExactB = bTwo ? Ghosts[B].Time : 0.0;
         NameA = Ghosts[A].Who + "   " + TimeText(Ghosts[A].Time);
         NameB = bTwo ? Ghosts[B].Who + "   " + TimeText(Ghosts[B].Time) : "";
         UGhostReplaySubsystem GS = GetGhostReplaySubsystem();
@@ -2467,9 +2795,10 @@ class UGvSubsystem : UScriptWorldSubsystem
         GS.ClearAllReplays();
         bLoaded = GS.ForceLoadGhostSlot(Lead, "", 0);   // refused right after clearing? retried in WatchTick
         SetPicker(false);
+        HideKeep();
         // Whole view: each picture is 16:9 like the game's own view. Fill: each half is tall and cropped.
         int W = bTwo ? 960 : 1920;
-        int H = (bTwo && !Opt.bFill) ? 540 : 1080;
+        int H = bTwo ? TwoH(W) : 1080;
         if (!bTwo)
         {
             // One ghost: draw at the size of your screen (not a fixed 1080p) so the picture is as sharp as the game's own.
@@ -2484,17 +2813,12 @@ class UGvSubsystem : UScriptWorldSubsystem
         }
         UTextureRenderTarget2D RL = Rendering::CreateRenderTarget2D(W, H);
         UTextureRenderTarget2D RR = bTwo ? Rendering::CreateRenderTarget2D(W, H) : RL;
+        RT_L = RL;
+        RT_R = RR;
         CamL = MakeCam(RL);
         CamR = bTwo ? MakeCam(RR) : nullptr;
-        APlayerController PC = Gameplay::GetPlayerController(0);
-        Screen = Cast<UGvScreen>(WidgetBlueprint::CreateWidget(TSubclassOf<UUserWidget>(UGvScreen::StaticClass()), PC));
-        Screen.Build(RL, RR, bTwo, Opt.bFill, Opt.bCinematic);
-        Screen.PicL.SetVisibility(ESlateVisibility::Hidden);     // shown once the ghost clock runs
-        if (Screen.PicR != nullptr)
-            Screen.PicR.SetVisibility(ESlateVisibility::Hidden);
         bMoving = false;
-        // Normal: under the game's HUD (its ghost timeline and text draw on top). Cinematic: over it, so only the picture shows.
-        Screen.AddToViewport(Opt.bCinematic ? 300 : -100);
+        BuildScreen();
         bPaused = false;
         Speed = 1;
         Clock = 0;
@@ -2515,14 +2839,9 @@ class UGvSubsystem : UScriptWorldSubsystem
         PrevClock = -1;
         LastMoveReal = LastReal;
         BarUntil = -1;
-        CineLast = LastReal;
-        CineRoll = 0;
-        CineFov = Opt.Fov;
-        CineEye = 0;
-        CineLandAt = -10;
-        bCineAir = false;
-        bCineSlide = false;
-        CineIx = 0;
+        ResetCine(CineL, LastReal, Opt.Fov);
+        ResetCine(CineR, LastReal, Opt.Fov);
+        AppliedFov = Opt.Fov;
         bWatching = true;
     }
 
@@ -2549,8 +2868,13 @@ class UGvSubsystem : UScriptWorldSubsystem
     bool bPov = false;
 
     // The game's ghost bodies would stand in front of our cameras: hide them from both.
-    void HideGhostBodies()
+    // The scan walks every actor in the level, so it runs at most once a second, not every frame.
+    float64 NextGhostScan = 0;
+    void HideGhostBodies(float64 Now)
     {
+        if (Now < NextGhostScan)
+            return;
+        NextGhostScan = Now + 1.0;
         TArray<AActor> Actors;
         GetAllActorsOfClass(AActor::StaticClass(), Actors);
         for (int i = 0; i < Actors.Num(); i++)
@@ -2563,6 +2887,352 @@ class UGvSubsystem : UScriptWorldSubsystem
             if (CamR != nullptr && !CamR.Cap.HiddenActors.Contains(X))
                 CamR.Cap.HiddenActors.Add(X);
         }
+    }
+
+    UUserWidget FindGameplayUI()
+    {
+        TArray<UUserWidget> Widgets;
+        Widget::GetAllWidgetsOfClass(Widgets, UUserWidget::StaticClass(), false);
+        // Each level makes its own HUD; the previous level's copy can linger off-screen for a while.
+        for (int i = 0; i < Widgets.Num(); i++)
+        {
+            UUserWidget W = Widgets[i];
+            if (W != nullptr && W.IsInViewport() && W.GetClass().GetName().ToString().Contains("GameplayUI"))
+                return W;
+        }
+        return nullptr;
+    }
+
+    UTextBlock HudText(TArray<UWidget> All, FString Want)
+    {
+        for (int i = 0; i < All.Num(); i++)
+        {
+            UTextBlock T = Cast<UTextBlock>(All[i]);
+            if (T != nullptr && T.GetName().ToString() == Want)
+                return T;
+        }
+        return nullptr;
+    }
+
+    UUserWidget FindInputViewer()
+    {
+        TArray<UUserWidget> Widgets;
+        Widget::GetAllWidgetsOfClass(Widgets, UUserWidget::StaticClass(), false);
+        UUserWidget Fallback = nullptr;
+        for (int i = 0; i < Widgets.Num(); i++)
+        {
+            UUserWidget W = Widgets[i];
+            if (W == nullptr || !W.IsInViewport() || !W.GetClass().GetName().ToString().Contains("InputViewer"))
+                continue;
+            ESlateVisibility Sv = W.GetVisibility();
+            if (Sv != ESlateVisibility::Collapsed && Sv != ESlateVisibility::Hidden)
+                return W;
+            if (Fallback == nullptr)
+                Fallback = W;
+        }
+        return Fallback;
+    }
+
+    // The five key texts of a native viewer (up, left, down, right, jump) and their resting colours.
+    void CacheViewerKeys(UInputViewer V, TArray<UTextBlock>& Keys, TArray<FSlateColor>& Cols)
+    {
+        Keys.Empty();
+        Cols.Empty();
+        if (V == nullptr)
+            return;
+        TArray<UWidget> All;
+        V.GetAllWidgets(All);
+        TArray<FString> Names;
+        Names.Add("TextBlock_0");   // up
+        Names.Add("TextBlock");     // left
+        Names.Add("TextBlock_2");   // down
+        Names.Add("TextBlock_1");   // right
+        Names.Add("TextBlock_4");   // jump
+        TArray<UTextBlock> Found;
+        TArray<FSlateColor> Columns;
+        for (int i = 0; i < 5; i++)
+        {
+            UTextBlock T = HudText(All, Names[i]);
+            if (T == nullptr)
+                return;             // unknown tree: leave the key colours alone, the bools still drive the viewer
+            Found.Add(T);
+            Columns.Add(T.ColorAndOpacity);
+        }
+        Keys = Found;
+        Cols = Columns;
+    }
+
+    // Drive one clone from a ghost's input mask. The viewer's own tick resets its bools every frame,
+    // so our driver runs after it and also sets the key text colours directly.
+    void DriveSide(UInputViewer V, TArray<UTextBlock>& Keys, TArray<FSlateColor>& Cols, int Mask)
+    {
+        if (V == nullptr)
+            return;
+        V.bMoveForward = (Mask & 1) != 0;
+        V.bMoveBackward = (Mask & 2) != 0;
+        V.bMoveRight = (Mask & 4) != 0;
+        V.bMoveLeft = (Mask & 8) != 0;
+        V.bCrouch = (Mask & 64) != 0;
+        V.bJump = (Mask & 512) != 0;
+        FLinearColor On = FLinearColor(1.0, 0.45, 0.05, 1.0);
+        for (int i = 0; i < Keys.Num() && i < Cols.Num() && i < 5; i++)
+        {
+            UTextBlock T = Keys[i];
+            if (T == nullptr)
+                continue;
+            bool bOn = false;
+            if (i == 0) bOn = (Mask & 1) != 0;      // up = W
+            if (i == 1) bOn = (Mask & 8) != 0;      // left = A
+            if (i == 2) bOn = (Mask & 2) != 0;      // down = S
+            if (i == 3) bOn = (Mask & 4) != 0;      // right = D
+            if (i == 4) bOn = (Mask & 512) != 0;    // jump
+            T.SetColorAndOpacity(bOn ? FSlateColor(On) : Cols[i]);
+        }
+    }
+
+    void DriveInputs()
+    {
+        if (!bTwo || ViewL == nullptr || ViewR == nullptr)
+            return;
+        if (bViewGameHidden && IsValid(ViewGame) && ViewGame.GetVisibility() != ESlateVisibility::Collapsed)
+            ViewGame.SetVisibility(ESlateVisibility::Collapsed);
+        DriveSide(ViewL, KeysL, KeyColsL, LastKL);
+        DriveSide(ViewR, KeysR, KeyColsR, LastKR);
+    }
+
+    // Two ghosts: make OUR two clones of the game's own viewer (once per watch) and hide the game's one.
+    void MakeInputViewers()
+    {
+        if (ViewL != nullptr || ViewR != nullptr || Screen == nullptr)
+            return;
+        UUserWidget Inp = FindInputViewer();     // only before our clones exist: never scan by name again after
+        if (Inp == nullptr)
+            return;
+        UInputViewer V = Cast<UInputViewer>(Inp);
+        if (V == nullptr)
+            return;
+        APlayerController PC = Gameplay::GetPlayerController(0);
+        if (PC == nullptr)
+            return;
+        UInputViewer VL = Cast<UInputViewer>(WidgetBlueprint::CreateWidget(TSubclassOf<UUserWidget>(V.GetClass()), PC));
+        UInputViewer VR = Cast<UInputViewer>(WidgetBlueprint::CreateWidget(TSubclassOf<UUserWidget>(V.GetClass()), PC));
+        if (VL == nullptr || VR == nullptr)
+            return;
+        ViewGame = V;
+        VisViewGame = V.GetVisibility();
+        bViewGameHidden = true;
+        V.SetVisibility(ESlateVisibility::Collapsed);
+        ViewL = VL;
+        ViewR = VR;
+        ViewL.SetObservedCharacter(nullptr);
+        ViewR.SetObservedCharacter(nullptr);
+        Screen.AddInputViewer(ViewL, false);
+        Screen.AddInputViewer(ViewR, true);
+        CacheViewerKeys(ViewL, KeysL, KeyColsL);
+        CacheViewerKeys(ViewR, KeysR, KeyColsR);
+        InDrv = Cast<UGvInputDriver>(WidgetBlueprint::CreateWidget(TSubclassOf<UUserWidget>(UGvInputDriver::StaticClass()), PC));
+        if (InDrv != nullptr)
+        {
+            InDrv.Build();
+            InDrv.AddToViewport(600);        // above the clones: its Tick runs after theirs
+        }
+        bool bShow = !Opt.bCinematic;
+        bViewersShown = bShow;
+        if (!bShow)
+        {
+            ViewL.SetVisibility(ESlateVisibility::Collapsed);
+            ViewR.SetVisibility(ESlateVisibility::Collapsed);
+        }
+    }
+
+    void KeepInputViewers(float64 Now)
+    {
+        if (ViewL == nullptr || ViewR == nullptr)
+        {
+            if (Now >= NextViewTry)
+            {
+                NextViewTry = Now + 0.5;
+                MakeInputViewers();
+            }
+            return;
+        }
+        // Never find the game's viewer by class name again: keep the remembered one hidden.
+        if (bViewGameHidden && IsValid(ViewGame) && ViewGame.GetVisibility() != ESlateVisibility::Collapsed)
+            ViewGame.SetVisibility(ESlateVisibility::Collapsed);
+        UNewVholumeGameInstance GI = Cast<UNewVholumeGameInstance>(Gameplay::GetGameInstance());
+        bool bShow = !Opt.bCinematic && GI != nullptr && GI.IsInputViewerVisible();
+        if (bShow != bViewersShown)
+        {
+            bViewersShown = bShow;
+            ESlateVisibility Sv = bShow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+            if (IsValid(ViewL))
+                ViewL.SetVisibility(Sv);
+            if (IsValid(ViewR))
+                ViewR.SetVisibility(Sv);
+        }
+    }
+
+    // Remove our two clones and the driver, and put the game's own viewer back as it was.
+    void StopInputViewers()
+    {
+        if (ViewL != nullptr)
+        {
+            ViewL.RemoveFromParent();
+            ViewL = nullptr;
+        }
+        if (ViewR != nullptr)
+        {
+            ViewR.RemoveFromParent();
+            ViewR = nullptr;
+        }
+        if (InDrv != nullptr)
+        {
+            InDrv.RemoveFromParent();
+            InDrv = nullptr;
+        }
+        if (bViewGameHidden && IsValid(ViewGame))
+            ViewGame.SetVisibility(VisViewGame);
+        bViewGameHidden = false;
+        ViewGame = nullptr;
+        KeysL.Empty();
+        KeyColsL.Empty();
+        KeysR.Empty();
+        KeyColsR.Empty();
+        LastKL = 0;
+        LastKR = 0;
+        NextViewTry = 0;
+        bViewersShown = false;
+    }
+
+    // Hide the game's own middle speedometer (the crosshair one, middle of the screen) while watching, and
+    // remember its slot so our per-ghost speeds can sit in the same spot.
+    void TweakHud()
+    {
+        float64 Now = Gameplay::GetRealTimeSeconds();
+        if (Now < NextHudTry)
+            return;
+        NextHudTry = Now + 0.5;
+        UUserWidget Gui = FindGameplayUI();
+        if (Gui == nullptr)
+            return;
+        TArray<UWidget> All;
+        Gui.GetAllWidgets(All);
+        // Two ghosts only: hide the big top-right timer, the top-right speedometer and "Watching <name>'s ghost".
+        // Never collapse GhostPOV / GhostPOVInfos: that would hide the ESC line and the bottom clock+slider.
+        if (bTwo)
+        {
+            UTextBlock Tm = HudText(All, "TimerText");
+            if (Tm != nullptr)
+            {
+                if (!bHudTimerHidden)
+                {
+                    VisHudTimer = Tm.GetVisibility();
+                    bHudTimerHidden = true;
+                }
+                Tm.SetVisibility(ESlateVisibility::Collapsed);
+            }
+            UTextBlock So = HudText(All, "SpeedometerText");
+            if (So != nullptr)
+            {
+                if (!bHudSpeedoHidden)
+                {
+                    VisHudSpeedo = So.GetVisibility();
+                    bHudSpeedoHidden = true;
+                }
+                So.SetVisibility(ESlateVisibility::Collapsed);
+            }
+            UTextBlock Wa = HudText(All, "TextBlock_70");
+            if (Wa != nullptr)
+            {
+                if (!bHudWatchHidden)
+                {
+                    VisHudWatch = Wa.GetVisibility();
+                    bHudWatchHidden = true;
+                }
+                Wa.SetVisibility(ESlateVisibility::Collapsed);
+            }
+        }
+        UTextBlock Sp = HudText(All, "CrosshairSpeedometerText");
+        if (Sp == nullptr)
+            return;
+        if (!bHudSpeedHidden)
+        {
+            VisHudSpeed = Sp.GetVisibility();
+            bHudSpeedHidden = true;
+        }
+        UCanvasPanelSlot CS = Cast<UCanvasPanelSlot>(Sp.Slot);
+        if (CS != nullptr)
+        {
+            HudSpeedAnchors = CS.GetAnchors();
+            HudSpeedAlign = CS.GetAlignment();
+            HudSpeedPos = CS.GetPosition();
+            HudSpeedFont = Sp.Font;
+            bHaveSpeedSlot = true;
+        }
+        Sp.SetVisibility(ESlateVisibility::Collapsed);
+    }
+
+    void RestoreHud()
+    {
+        if (!bHudSpeedHidden && !bHaveSpeedSlot && !bHudTimerHidden && !bHudSpeedoHidden && !bHudWatchHidden)
+            return;
+        UUserWidget Gui = FindGameplayUI();
+        if (Gui != nullptr)
+        {
+            TArray<UWidget> All;
+            Gui.GetAllWidgets(All);
+            UTextBlock Sp = HudText(All, "CrosshairSpeedometerText");
+            if (Sp != nullptr && bHudSpeedHidden)
+                Sp.SetVisibility(VisHudSpeed);
+            UTextBlock Tm = HudText(All, "TimerText");
+            if (Tm != nullptr && bHudTimerHidden)
+                Tm.SetVisibility(VisHudTimer);
+            UTextBlock So = HudText(All, "SpeedometerText");
+            if (So != nullptr && bHudSpeedoHidden)
+                So.SetVisibility(VisHudSpeedo);
+            UTextBlock Wa = HudText(All, "TextBlock_70");
+            if (Wa != nullptr && bHudWatchHidden)
+                Wa.SetVisibility(VisHudWatch);
+        }
+        bHudTimerHidden = false;
+        bHudSpeedoHidden = false;
+        bHudWatchHidden = false;
+        bHudSpeedHidden = false;
+        bHaveSpeedSlot = false;
+        bSpeedSpotPlaced = false;
+    }
+
+    // One ghost: the native slot. Two ghosts: bottom centre of each picture, a small offset up.
+    void PlaceSpeedSpots()
+    {
+        if (Screen == nullptr || !bHaveSpeedSlot || bSpeedSpotPlaced)
+            return;
+        for (int s = 0; s < 2; s++)
+        {
+            UTextBlock T = s == 0 ? Screen.SpeedL : Screen.SpeedR;
+            if (T == nullptr)
+                continue;
+            UCanvasPanelSlot S = Cast<UCanvasPanelSlot>(T.Slot);
+            if (S == nullptr)
+                continue;
+            if (bTwo)
+            {
+                FAnchors A;
+                A.Minimum = FVector2D(s == 1 ? 0.75 : 0.25, Screen.PicBottom);
+                A.Maximum = A.Minimum;
+                S.SetAnchors(A);
+                S.SetAlignment(FVector2D(0.5, 1.0));
+                S.SetPosition(FVector2D(0, -10));
+            }
+            else
+            {
+                S.SetAnchors(HudSpeedAnchors);
+                S.SetAlignment(HudSpeedAlign);
+                S.SetPosition(HudSpeedPos);
+            }
+            T.SetFont(HudSpeedFont);
+        }
+        bSpeedSpotPlaced = true;
     }
 
     AGvCam MakeCam(UTextureRenderTarget2D RT)
@@ -2586,6 +3256,54 @@ class UGvSubsystem : UScriptWorldSubsystem
         return C;
     }
 
+    // (Re)build the picture screen for the current fill / cinematic settings. Runs only on a click.
+    void BuildScreen()
+    {
+        if (ViewL != nullptr)
+            ViewL.RemoveFromParent();
+        if (ViewR != nullptr)
+            ViewR.RemoveFromParent();
+        if (Screen != nullptr)
+            Screen.RemoveFromParent();
+        APlayerController PC = Gameplay::GetPlayerController(0);
+        Screen = Cast<UGvScreen>(WidgetBlueprint::CreateWidget(TSubclassOf<UUserWidget>(UGvScreen::StaticClass()), PC));
+        Screen.Build(RT_L, RT_R, bTwo, Opt.bFill, Opt.bCinematic);
+        if (ViewL != nullptr)
+            Screen.AddInputViewer(ViewL, false);
+        if (ViewR != nullptr)
+            Screen.AddInputViewer(ViewR, true);
+        if (ViewL != nullptr || ViewR != nullptr)
+            bViewersShown = true;
+        bSpeedSpotPlaced = false;      // re-apply the game speedometer's spot to the new Screen's speed texts
+        Screen.PicL.SetVisibility(bMoving ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+        if (Screen.PicR != nullptr)
+            Screen.PicR.SetVisibility(bMoving ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+        AppliedFill = Opt.bFill;
+        AppliedCine = Opt.bCinematic;
+        // Normal: under the game's HUD. Cinematic: over it, so only the picture shows.
+        Screen.AddToViewport(Opt.bCinematic ? 300 : -100);
+    }
+
+    // Two ghosts: fill also picks the render target height (see StartWatch), so the cameras need new targets.
+    void RefillCams()
+    {
+        if (!bTwo)
+            return;                       // one ghost: fill changes nothing (full screen, always 1080 tall)
+        int H = TwoH(960);
+        RT_L = Rendering::CreateRenderTarget2D(960, H);
+        RT_R = Rendering::CreateRenderTarget2D(960, H);
+        AGvCam OldL = CamL;
+        AGvCam OldR = CamR;
+        CamL = MakeCam(RT_L);
+        CamR = MakeCam(RT_R);
+        if (OldL != nullptr)
+            OldL.DestroyActor();
+        if (OldR != nullptr && OldR != OldL)
+            OldR.DestroyActor();
+        NextGhostScan = 0;                // the new cameras start with an empty hidden list: scan now
+        HideGhostBodies(Gameplay::GetRealTimeSeconds());
+    }
+
     bool bSlotUsed = false;
 
     // Take our ghost out of the game's slot and let the game put your own best ghost back, the way it fills the
@@ -2606,6 +3324,8 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (bWatchMenu)
             CloseWatchMenu();
         bWatching = false;
+        RestoreHud();
+        StopInputViewers();
         if (Screen != nullptr)
             Screen.RemoveFromParent();
         Screen = nullptr;
@@ -2625,10 +3345,13 @@ class UGvSubsystem : UScriptWorldSubsystem
         bSlotUsed = true;       // done once more when the list is closed
         if (bFinished)
         {
-            ANewParkourCharacter P = Cast<ANewParkourCharacter>(Gameplay::GetPlayerPawn(0));
-            if (P != nullptr)
-                P.BeginNewRunFromStart();
-            ReopenAt = Gameplay::GetRealTimeSeconds() + 0.6;
+            if (!Opt.bStay)
+            {
+                ANewParkourCharacter P = Cast<ANewParkourCharacter>(Gameplay::GetPlayerPawn(0));
+                if (P != nullptr)
+                    P.BeginNewRunFromStart();
+                ReopenAt = Gameplay::GetRealTimeSeconds() + 0.6;
+            }
         }
         else
             SetPicker(true);
@@ -2659,53 +3382,109 @@ class UGvSubsystem : UScriptWorldSubsystem
         return true;
     }
 
-    // Cinematic, one ghost: the recording only has position and look direction, so the camera gets a little of
-    // what the game's own camera does, worked out from the ghost's own velocity: lean into sideways movement, wider
-    // field of view at speed, a dip on landing (with the game's landing sound), lower eye while sliding, a faint rumble.
+    // Horizontal speed at time T in cm/s (X/Y only, no Z): the recorded velocity, blended between the two
+    // samples the same way FrameAt blends the position (ghost files are 20 samples a second).
+    float64 SpeedAt(FGhostReplayData& D, int Idx, float64 T)
+    {
+        int N = D.Frames.Num();
+        if (N < 2)
+            return 0;
+        int I = Math::Clamp(Idx, 0, N - 2);
+        float64 Span = D.Frames[I + 1].TimeSeconds - D.Frames[I].TimeSeconds;
+        float64 A = Span > 0 ? Math::Clamp((T - D.Frames[I].TimeSeconds) / Span, 0.0, 1.0) : 0.0;
+        FVector V = D.Frames[I].Velocity + (D.Frames[I + 1].Velocity - D.Frames[I].Velocity) * A;
+        return Math::Sqrt(V.X * V.X + V.Y * V.Y);
+    }
+
+    // cm/s as a whole number in the game's own speed unit ("u" = Unreal units = cm/s, as the
+    // game's player box shows). Flip this one constant if the HUD speedometer is km/h or m/s.
+    FString SpeedText(float64 CmPerSec)
+    {
+        int Sp = Math::RoundToInt(CmPerSec * GV_SPEED_SCALE);
+        return f"{Sp}u";
+    }
+
+    // Movement word for a ghost frame, shown after the two-ghost speed.
+    FString WordFor(FGhostFrameSample F)
+    {
+        int PM = int(F.AnimationData.ParkourMode);
+        int MM = int(F.AnimationData.MovementMode);
+        float64 Vx = F.Velocity.X;
+        float64 Vy = F.Velocity.Y;
+        float64 H = Math::Sqrt(Vx * Vx + Vy * Vy);
+        if (F.AnimationData.bIsSliding || PM == 6)
+            return "SLIDE";
+        if (PM == 1 || PM == 2)
+            return "WALLRUN";
+        if (PM == 3)
+            return "CLIMB";
+        if (PM == 4)
+            return "LEDGE";
+        if (PM == 5)
+            return "VAULT";
+        if (PM == 8)
+            return "CROUCH";
+        if (MM == 3)
+            return "AIR";
+        if (H > 100.0)
+            return "RUN";
+        return "STAND";
+    }
+
+    // One picture of the watch (one ghost, or one half of two): the recording only has position and look
+    // direction, so the camera gets a little of what the game's own camera does, worked out from the ghost's
+    // own velocity: lean into sideways movement, wider field of view at speed, a dip on landing (with the
+    // game's landing sound), lower eye while sliding, a faint rumble.
     // The game's own sounds: 0 landing, 1 jump, 2 slide start, 3 slide end. Played flat (2D) at the listener, because the
     // sound only has to be heard, not placed. Landing / slide come from the surface under your own character.
-    void CineFx(float64 Now, FVector& Eye, FRotator& Rot)
+    void CineFx(float64 Now, FVector& Eye, FRotator& Rot, FGhostReplayData& D, int Frame, AGvCam Cam, FGvCine& S)
     {
-        float64 Dt = Math::Clamp(Now - CineLast, 0.0, 0.1);
-        CineLast = Now;
-        int N = DataA.Frames.Num();
-        if (N < 2)
+        float64 Dt = Math::Clamp(Now - S.Last, 0.0, 0.1);
+        S.Last = Now;
+        int N = D.Frames.Num();
+        if (N < 2 || Cam == nullptr)
             return;
-        int Ix = Math::Clamp(FrameA, 0, N - 1);
-        FVector V = DataA.Frames[Ix].Velocity;
-        int Mode = int(DataA.Frames[Ix].AnimationData.MovementMode);
-        bool bSlide = DataA.Frames[Ix].AnimationData.bIsSliding;
+        int Ix = Math::Clamp(Frame, 0, N - 1);
+        FVector V = D.Frames[Ix].Velocity;
+        int Mode = int(D.Frames[Ix].AnimationData.MovementMode);
+        bool bSlide = D.Frames[Ix].AnimationData.bIsSliding;
         bool bAir = Mode == 3;
         float64 Sp = Math::Sqrt(V.X * V.X + V.Y * V.Y);
         float64 Yaw = Rot.Yaw * 0.017453292;
         float64 Side = Sp > 100 ? (V.X * -Math::Sin(Yaw) + V.Y * Math::Cos(Yaw)) / Sp : 0.0;
         float64 K = Math::Min(1.0, Dt * 6.0);
-        CineRoll += (Math::Clamp(Side, -1.0, 1.0) * 5.0 - CineRoll) * K;
+        S.Roll += (Math::Clamp(Side, -1.0, 1.0) * 5.0 - S.Roll) * K;
         float64 FovTo = Opt.Fov + Math::Clamp((Sp - 900.0) / 1700.0, 0.0, 1.0) * 14.0;
-        CineFov += (FovTo - CineFov) * Math::Min(1.0, Dt * 4.0);
-        CamL.Cap.FOVAngle = CineFov;
+        S.Fov += (FovTo - S.Fov) * Math::Min(1.0, Dt * 4.0);
+        Cam.Cap.FOVAngle = S.Fov;
         // Landings from the vertical speed between two recorded samples (the file is 20 samples a second, so the ground
         // frames themselves are rarely in it): a fast fall that stops is a landing, shown as a small dip of the camera.
-        if (Ix > CineIx && Ix > 0)
+        if (Ix > S.Ix && Ix > 0)
         {
-            float64 Z0 = DataA.Frames[Ix - 1].Velocity.Z;
+            float64 Z0 = D.Frames[Ix - 1].Velocity.Z;
             float64 Dz = V.Z - Z0;
             if (Z0 < -350 && Dz > 300)
             {
-                CineLandAt = Now;
-                CineLandAmt = Math::Clamp(Math::Abs(Z0) / 1200.0, 0.2, 1.0);
+                S.LandAt = Now;
+                S.LandAmt = Math::Clamp(Math::Abs(Z0) / 1200.0, 0.2, 1.0);
             }
         }
-        CineIx = Ix;
-        bCineSlide = bSlide;
-        bCineAir = bAir;
-        float64 T = Now - CineLandAt;
-        float64 Dip = T < 0.5 ? CineLandAmt * Math::Exp(-T * 9.0) : 0.0;
-        CineEye += ((bSlide ? -22.0 : 0.0) - CineEye) * Math::Min(1.0, Dt * 8.0);
+        S.Ix = Ix;
+        S.bSlide = bSlide;
+        S.bAir = bAir;
+        float64 T = Now - S.LandAt;
+        float64 Dip = T < 0.5 ? S.LandAmt * Math::Exp(-T * 9.0) : 0.0;
+        S.Eye += ((bSlide ? -22.0 : 0.0) - S.Eye) * Math::Min(1.0, Dt * 8.0);
         float64 Rum = Math::Clamp(Sp / 2600.0, 0.0, 1.0);
-        Eye.Z += CineEye - 14.0 * Dip + Math::Sin(Now * 41.0) * 0.9 * Rum;
+        Eye.Z += S.Eye - 14.0 * Dip + Math::Sin(Now * 41.0) * 0.9 * Rum;
         Rot.Pitch += -3.0 * Dip + Math::Sin(Now * 53.0) * 0.15 * Rum;
-        Rot.Roll = CineRoll + Math::Sin(Now * 29.0) * 0.12 * Rum;
+        Rot.Roll = S.Roll + Math::Sin(Now * 29.0) * 0.12 * Rum;
+    }
+
+    // Fresh camera-feel state for a new watch.
+    void ResetCine(FGvCine& S, float64 Now, float64 Fov)
+    {
+        S.Last = Now; S.Roll = 0; S.Fov = Fov; S.Eye = 0; S.LandAt = -10; S.LandAmt = 0; S.Ix = 0; S.bAir = false; S.bSlide = false;
     }
 
     void WatchTick(APlayerController PC, float64 Now)
@@ -2790,11 +3569,14 @@ class UGvSubsystem : UScriptWorldSubsystem
             StopWatch(false);
             return;
         }
-        HideGhostBodies();
+        HideGhostBodies(Now);
+        TweakHud();
+        PlaceSpeedSpots();
         // The game opened something over us (Tab leaderboard, pause menu): hide until it closes.
         // (Not for our own list: the picture stays behind it, paused, so the settings can be judged on it.)
         if (PC.bShowMouseCursor && !bWatchMenu)
         {
+            AtEndSince = -1;
             Screen.SetVisibility(ESlateVisibility::Collapsed);
             return;
         }
@@ -2844,7 +3626,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         ClockB = Clock;
         float64 Total = GI.GetGhostPOVTotalDuration();
         bool bAtEnd = Total > 0 && Clock >= Total - 0.05;
-        if (!bAtEnd)
+        if (!bAtEnd || bWatchMenu || bOptionsOpen || Gameplay::IsGamePaused())
             AtEndSince = -1;
         else if (AtEndSince < 0)
             AtEndSince = Now;
@@ -2862,21 +3644,94 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (bTwo && !FrameAt(DataB, FrameB, ClockB, LocB, RotB))
             return;
         FVector Eye = FVector(0, 0, 60);
+        FVector EyeR = Eye;
         FHitResult Hit;
         bool bBLeft = bTwo && Opt.bSwap;
-        if (Opt.bCinematic && !bTwo && !Opt.bNoCineFx)
-            CineFx(Now, Eye, RotA);
+        if (bTwo)
+        {
+            int MaskA = int(DataA.Frames[FrameA].InputMask);
+            int MaskB = int(DataB.Frames[FrameB].InputMask);
+            LastKL = bBLeft ? MaskB : MaskA;
+            LastKR = bBLeft ? MaskA : MaskB;
+        }
+        // The camera feel is always on: each half follows its own ghost (swap only changes the side).
+        if (bBLeft)
+            CineFx(Now, Eye, RotB, DataB, FrameB, CamL, CineL);
+        else
+            CineFx(Now, Eye, RotA, DataA, FrameA, CamL, CineL);
+        if (bTwo && CamR != nullptr)
+        {
+            if (bBLeft)
+                CineFx(Now, EyeR, RotA, DataA, FrameA, CamR, CineR);
+            else
+                CineFx(Now, EyeR, RotB, DataB, FrameB, CamR, CineR);
+        }
+        // Field of view changed in Settings: the cameras read it only when they are made, so apply it now.
+        if (Opt.Fov != AppliedFov)
+        {
+            AppliedFov = Opt.Fov;
+            CineL.Fov = Opt.Fov;
+            CineR.Fov = Opt.Fov;
+            CamL.Cap.FOVAngle = Opt.Fov;
+            if (CamR != nullptr)
+                CamR.Cap.FOVAngle = Opt.Fov;
+            if (Gameplay::IsGamePaused())      // paused behind F5: the captures do not redraw by themselves
+            {
+                CamL.Cap.CaptureScene();
+                if (CamR != nullptr)
+                    CamR.Cap.CaptureScene();
+            }
+        }
+        // Fill / cinematic changed: layout, bars and z-order were fixed when the screen was built.
+        bool bNewCams = Opt.bFill != AppliedFill;
+        if (bNewCams)
+            RefillCams();
+        if (bNewCams || Opt.bCinematic != AppliedCine)
+            BuildScreen();
+        if (bTwo)
+            KeepInputViewers(Now);
         CamL.SetActorLocationAndRotation((bBLeft ? LocB : LocA) + Eye, bBLeft ? RotB : RotA, false, Hit, false);
         if (bTwo)
-            CamR.SetActorLocationAndRotation((bBLeft ? LocA : LocB) + Eye, bBLeft ? RotA : RotB, false, Hit, false);
-        FString TA = ClockA >= LenA ? TimeText(LenA) + "  finished" : TimeText(ClockA);
-        FString TB = ClockB >= LenB ? TimeText(LenB) + "  finished" : TimeText(ClockB);
+            CamR.SetActorLocationAndRotation((bBLeft ? LocA : LocB) + EyeR, bBLeft ? RotA : RotB, false, Hit, false);
+        // New cameras made behind F5: the game is paused, so draw one frame now that they sit in place.
+        if (bNewCams && Gameplay::IsGamePaused())
+        {
+            CamL.Cap.CaptureScene();
+            if (CamR != nullptr)
+                CamR.Cap.CaptureScene();
+        }
+        FString TA = ClockA >= LenA ? TimeText(ExactA) + "  finished" : TimeText(ClockA);
+        FString TB = ClockB >= LenB ? TimeText(ExactB) + "  finished" : TimeText(ClockB);
         Screen.SetBar(bBLeft ? 1 : 0, ClockA / LenA, GvBlue());
         if (bTwo)
             Screen.SetBar(bBLeft ? 0 : 1, ClockB / LenB, GvGold());
         bool bText = !Opt.bNoLabels && !Opt.bCinematic;
-        FString La = bText ? NameA + "\n" + TA : "";
-        FString Lb = bText ? NameB + "\n" + TB : "";
+        float64 SpA = ClockA >= LenA ? 0.0 : SpeedAt(DataA, FrameA, ClockA);
+        float64 SpB = 0;
+        if (bTwo)
+            SpB = ClockB >= LenB ? 0.0 : SpeedAt(DataB, FrameB, ClockB);
+        // Speeds sit in the game's own speedometer spot; fall back to the name label only if it was not found.
+        FString La = "";
+        FString Lb = "";
+        if (bText)
+        {
+            // Name with its running clock under it on each side (two ghosts: one clock per half).
+            La = NameA + "\n" + TA;
+            Lb = NameB + "\n" + TB;
+            if (!bHaveSpeedSlot)
+            {
+                if (bTwo)
+                {
+                    La += "\n" + SpeedText(SpA) + "  " + WordFor(DataA.Frames[FrameA]);
+                    Lb += "\n" + SpeedText(SpB) + "  " + WordFor(DataB.Frames[FrameB]);
+                }
+                else
+                {
+                    La += "\n" + SpeedText(SpA);
+                    Lb += "\n" + SpeedText(SpB);
+                }
+            }
+        }
         float64 D = 0;
         int K = 0;
         if (bTwo && bLive && bText)
@@ -2893,6 +3748,13 @@ class UGvSubsystem : UScriptWorldSubsystem
         }
         Screen.Set(Screen.LabelL, bBLeft ? Lb : La, bBLeft ? GvGold() : GvBlue());
         Screen.Set(Screen.LabelR, bBLeft ? La : Lb, bBLeft ? GvBlue() : GvGold());
+        bool bSpeed = bText && bHaveSpeedSlot;
+        FString WordL = bTwo ? "  " + WordFor(bBLeft ? DataB.Frames[FrameB] : DataA.Frames[FrameA]) : "";
+        FString WordR = bTwo ? "  " + WordFor(bBLeft ? DataA.Frames[FrameA] : DataB.Frames[FrameB]) : "";
+        Screen.Set(Screen.SpeedL, bSpeed ? SpeedText(bBLeft ? SpB : SpA) + WordL : "", bBLeft ? GvGold() : GvBlue());
+        Screen.Set(Screen.SpeedR, bSpeed && bTwo ? SpeedText(bBLeft ? SpA : SpB) + WordR : "", bBLeft ? GvBlue() : GvGold());
+        Screen.SpeedL.SetVisibility(bSpeed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+        Screen.SpeedR.SetVisibility(bSpeed && bTwo ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
         if (!Opt.bCinematic)
             Screen.Set(Screen.Help, "F5 list and settings (pauses)", FLinearColor(1, 1, 1, 0.6));
         else

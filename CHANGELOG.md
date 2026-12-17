@@ -2,6 +2,22 @@
 
 Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
 
+## 1.3.0 (2026-12-17)
+
+- The two-ghost view is cleaner. The game's own big timer, speedometer and "Watching ..." line are hidden while you watch and come back when you leave. Each half shows the ghost's name, its final time and its own running clock.
+- Each half shows that ghost's ground speed under the picture, with a word for what it is doing: STAND, RUN, AIR, SLIDE, CROUCH, WALLRUN, CLIMB, LEDGE or VAULT. Speed is horizontal only, so it no longer jumps when a ghost jumps or falls.
+- Each half has its own input display in the game's own look, centred above the speed. It follows the I key.
+- The camera feel in the watch (a lean into sideways movement, a wider view at speed, a dip on landing, a lower eye in a slide) is now always on, for one ghost and for two. The on/off setting is gone.
+- Fill mode no longer stretches the picture.
+- Compare in the F5 list no longer reloads the ghosts you just picked into the watch that is running. New picks apply on the next Watch.
+- Keeping a ghost now keeps the one you are looking at, with its exact time. Two ghosts with the same name and time no longer overwrite each other's file.
+- Exact times in the list and on the finish line come from the right leaderboard and the right map.
+- A leftover file in the watch folder can no longer be played instead of the ghost you picked.
+- Watching a ghost on a big level is lighter on the frame rate.
+- Notes you type are no longer lost if their row scrolls out of view, and Esc while typing a note no longer opens the pause menu.
+
+Works on VHOLUME 1.0.1.359.
+
 ## 1.2.1 (2026-12-12)
 
 - Keeping a ghost from the leaderboard now uses the exact time of its leaderboard row (46.187), not the time rounded to 0.05 s (46.150). Ghosts you kept before stay as they were; keep them again to get the exact time.

@@ -1,8 +1,8 @@
-// kit-version: 2
+// kit-version: 3
 // Shared mod hub kit: one icon on the main menu and a hub window for every installed mod.
 // Mods describe themselves when they register (name, version, info, actions); this file names no mod.
 
-const int MU_KIT_VERSION = 1;
+const int MU_KIT_VERSION = 3;
 const int MU_MAX_ACTIONS = 4;
 const int MU_LIST_MAX = 10;
 const int MU_NUDGE_STEP = 4;
@@ -957,6 +957,10 @@ class UModHubSubsystem : UScriptWorldSubsystem
             System::ClearTimer(this, "MuPollMainMenu");
             return;
         }
+        // The icon only exists when some installed mod has a main-menu entry that moved into the hub (an action).
+        // Mods without a menu entry are still listed, but do not add an icon on their own.
+        if (ActionIds.Num() == 0)
+            return;
         TArray<UUserWidget> Menus;
         Widget::GetAllWidgetsOfClass(Menus, UUserWidget::StaticClass(), false);
         for (int i = 0; i < Menus.Num(); i++)

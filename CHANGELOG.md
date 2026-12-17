@@ -2,6 +2,12 @@
 
 Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
 
+## 1.4.1 (2026-12-17)
+
+- The Mods button on the main menu only appears when an installed mod has a menu entry that lives in it. With GhostView on its own there is no button.
+
+Works on VHOLUME 1.0.1.359.
+
 ## 1.4.0 (2026-12-17)
 
 - A small Mods button (a juice-box icon) sits at the bottom left of the main menu. It opens a list of the VHOLUME mods you have installed, with their version, a short description and a switch to turn each one off until the next start. If you use more of my mods, they appear in the same list.

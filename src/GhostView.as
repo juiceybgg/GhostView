@@ -10,6 +10,10 @@
 //       and whether to go back to the start after watching.
 // Read only: never changes times, leaderboards or the game's own ghost files.
 
+// Tier numbers of the shared ghost index rows (same values as MU_GHOST_TIER_* in the kit: a constant declared in another file is not visible here).
+const int GV_TIER_KEPT = 0;
+const int GV_TIER_LOCAL = 1;
+const int GV_TIER_DOWNLOADED = 2;
 const float32 GV_W = 760;
 const float32 GV_H = 600;
 const int GV_ROWS = 14;
@@ -22,7 +26,7 @@ const int GV_OPTS = 9;
 const int GV_THEME_LINE = 7;
 const int GV_THEMES = 10;
 const float64 GV_SPEED_SCALE = 1.0;
-const FString GV_VERSION = "1.4.1";
+const FString GV_VERSION = "1.5.0";
 
 // Picture defaults (steps), chosen to look close to the game's own view. 0 is the plain capture.
 int GvLookDef(int S)
@@ -391,6 +395,9 @@ class UGvPicker : UGvWidget
     TArray<UButton> RowHit;
     TArray<UImage> RowBg;
     TArray<UTextBlock> Btns;
+    TArray<UTextBlock> DelTx;
+    TArray<UButton> DelHit;
+    TArray<UImage> DelBg;
     UCanvasPanel NoteCv;
     UImage NoteBg;
     UTextBlock NoteTx;
@@ -425,6 +432,10 @@ class UGvPicker : UGvWidget
             RowBg.Add(Rect(Panel, FLinearColor(1, 1, 1, 0), 16, GV_ROW_Y + i * GV_ROW_H - 3, GV_W - 32, GV_ROW_H - 2));
             Rows.Add(Text(Panel, "", 14, GvWhite(), 28, GV_ROW_Y + i * GV_ROW_H));
             RowHit.Add(Hit(Panel, Owner, FName(f"OnRow{i}"), 16, GV_ROW_Y + i * GV_ROW_H - 3, GV_W - 32, GV_ROW_H - 2));
+            // Small delete button at the right end of a kept row (shown only on kept rows).
+            DelBg.Add(Rect(Panel, FLinearColor(1, 1, 1, 0.08), GV_W - 16 - 48, GV_ROW_Y + i * GV_ROW_H - 3, 48, GV_ROW_H - 2));
+            DelTx.Add(Text(Panel, "x", 12, GvGrey(), GV_W - 16 - 40, GV_ROW_Y + i * GV_ROW_H));
+            DelHit.Add(Hit(Panel, Owner, FName(f"OnDel{i}"), GV_W - 16 - 48, GV_ROW_Y + i * GV_ROW_H - 3, 48, GV_ROW_H - 2));
         }
         for (int b = 0; b < 5; b++)
         {
@@ -729,6 +740,8 @@ class UGvSubsystem : UScriptWorldSubsystem
     int Top = 0;
     FString PathA;      // picks are kept by file, so they survive a rescan
     FString PathB;
+    FString DelArmPath;     // kept row armed for delete ("sure?"), by file
+    float64 DelArmUntil = -1;
     float64 ReopenAt = -1;
 
     // watching
@@ -921,7 +934,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         return Math::FloorToInt(T * 20.0 + 0.0001);
     }
 
-    // Same rules as SameMap, for a bare level name from a leaderboard row.
+    // Same rules as SameMapRecord, for a bare level name from a leaderboard row.
     bool LevelIsHere(FString Lv)
     {
         if (Lv.Len() == 0)
@@ -1100,9 +1113,6 @@ class UGvSubsystem : UScriptWorldSubsystem
         return f"{Mi}:{SS}.{RR}";
     }
 
-    // Name / time per file, read once (opening the list re-reads only new files). Kind -1 = not usable here.
-    TArray<FGvGhost> Seen;
-
     // Files still to look at, a few per frame: loading many ghost files in one go takes too long for one
     // script call (the game stops it), so the list opens at once and fills in.
     TArray<FString> QFiles;
@@ -1117,7 +1127,23 @@ class UGvSubsystem : UScriptWorldSubsystem
         }
     }
 
-    // Takes files off the queue; at most MaxLoads of them need a real load (the others are remembered).
+    void QueueOne(FString File, int Kind)
+    {
+        QFiles.Add(File);
+        QKinds.Add(Kind);
+    }
+
+    // Index tier of a queue kind: 0 kept, 1 local (yours), 2 downloaded, 3 workshop local (yours).
+    int TierOfQueue(int Kind)
+    {
+        if (Kind == 0)
+            return GV_TIER_KEPT;
+        if (Kind == 2)
+            return GV_TIER_DOWNLOADED;
+        return GV_TIER_LOCAL;
+    }
+
+    // Takes files off the queue; at most MaxLoads of them need a real load (the others come from the shared index).
     void PumpScan(int MaxLoads)
     {
         UGhostReplaySubsystem GS = GetGhostReplaySubsystem();
@@ -1129,30 +1155,53 @@ class UGvSubsystem : UScriptWorldSubsystem
             QFiles.RemoveAt(0);
             QKinds.RemoveAt(0);
             FGvGhost C;
-            int SeenAt = -1;
-            for (int q = 0; q < Seen.Num(); q++)
+            C.Path = File;
+            C.Kind = -1;
+            int Row = MuGhostIndexFind(File);
+            if (Row >= 0)
             {
-                if (Seen[q].Path == File)
-                    SeenAt = q;
+                // Already parsed once: rebuild the list entry from its index row (no file load).
+                int Tier = MuGhostIndexTierAt(Row);
+                int ListKind = Tier == GV_TIER_KEPT ? 0 : (Tier == GV_TIER_LOCAL ? 1 : (Tier == GV_TIER_DOWNLOADED ? 2 : -1));
+                if (ListKind >= 0 && MuGhostIndexKeptAt(Row) && (Kind < 2 || SameMapRecord(GS, MuGhostIndexMapAt(Row))))
+                {
+                    int Ms = MuGhostIndexMsAt(Row);
+                    C.Kind = ListKind;
+                    C.Who = MuGhostIndexPlayerAt(Row);
+                    if (ListKind == 1)
+                        C.Who = "You";
+                    C.Time = Ms >= 0 ? Ms / 1000.0 : 0.0;
+                    C.Key = MuGhostIndexKeyAt(Row);
+                }
             }
-            if (SeenAt >= 0)
-                C = Seen[SeenAt];
             else
             {
                 Loads++;
                 FGhostReplayData G;
                 FString R = "";
                 FString E = "";
-                C.Path = File;
-                C.Kind = -1;
-                if (GS.LoadReplayFromFile(File, G, R, E) && G.Frames.Num() >= 2 && (Kind < 2 || SameMap(GS, G)))
+                bool bLoad = GS != nullptr && GS.LoadReplayFromFile(File, G, R, E);
+                bool bWatch = bLoad && G.Frames.Num() >= 2;
+                bool bHere = bLoad && (Kind < 2 || SameMapRecord(GS, G.Metadata.LevelName));
+                int Ms = bLoad ? Math::RoundToInt(GhostSecondsAt(G, File) * 1000) : -1;
+                FString MapName = "";
+                FString Key = File;
+                FString Who = "";
+                if (bLoad)
+                {
+                    MapName = G.Metadata.LevelName;
+                    Key = KeyOf(G, File);
+                    Who = G.Metadata.PlayerName;
+                }
+                // No file-size API is bound in the kit: -1 = path-only key (ghost files are write-once).
+                MuGhostIndexMark(File, -1, TierOfQueue(Kind), MapName, Key, Who, Ms, bWatch);
+                if (bWatch && bHere)
                 {
                     C.Kind = Kind == 3 ? 1 : Kind;
                     C.Who = Kind == 1 || Kind == 3 ? "You" : G.Metadata.PlayerName;
                     C.Time = GhostSecondsAt(G, File);
                     C.Key = KeyOf(G, File);
                 }
-                Seen.Add(C);
             }
             if (C.Kind < 0)
                 continue;
@@ -1177,6 +1226,7 @@ class UGvSubsystem : UScriptWorldSubsystem
                 bSeenDirty = false;
                 SaveOpt();
             }
+            MuGhostIndexFlush();
         }
     }
 
@@ -1238,6 +1288,7 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     void SetSort(int By)
     {
+        DisarmDel();
         if (Opt.SortBy == By)
             Opt.bSortFlip = !Opt.bSortFlip;
         else
@@ -1456,10 +1507,6 @@ class UGvSubsystem : UScriptWorldSubsystem
         Keep.Bg.SetColorAndOpacity(FLinearColor(1, 1, 1, bHover ? 0.16 : 0.07));
     }
 
-    TArray<FString> KeptTodo;
-    TArray<FString> KeptFound;
-    bool bKeptListed = false;
-
     // The leaderboard ghost loaded right now for this map, if it is not kept yet.
     void FindKeepable()
     {
@@ -1467,51 +1514,49 @@ class UGvSubsystem : UScriptWorldSubsystem
         UGhostReplaySubsystem GS = GetGhostReplaySubsystem();
         if (GS == nullptr)
             return;
-        // Which ghosts are kept already: one file per call (loading them all at once is too slow for one call).
+        // Which ghosts are kept already, for this map: rows of the shared ghost index in GhostView's keep folder.
         if (KeptKeys.Num() == 0)
         {
-            if (KeptTodo.Num() == 0 && !bKeptListed)
+            // Kept files from before the index existed (or never listed in the picker) are indexed first, one per call.
+            TArray<FString> KeptFiles = GS.FindAllJsonFilesRecursive(KeptDir());
+            for (int f = 0; f < KeptFiles.Num(); f++)
             {
-                KeptTodo = GS.FindAllJsonFilesRecursive(KeptDir());
-                bKeptListed = true;
+                if (!MuGhostIndexHasFresh(KeptFiles[f], -1))
+                {
+                    QueueOne(KeptFiles[f], 0);
+                    PumpScan(1);
+                    NextKeepScan = 0;       // next file on the next frame
+                    return;
+                }
             }
-            if (KeptTodo.Num() > 0)
+            for (int r = 0; r < MuGhostIndexCount(); r++)
             {
-                FGhostReplayData G;
-                FString R = "";
-                FString E = "";
-                FString H = KeptTodo[0];
-                KeptTodo.RemoveAt(0);
-                if (GS.LoadReplayFromFile(H, G, R, E))
-                    KeptFound.Add(KeyOf(G, H));
-                NextKeepScan = 0;       // next file on the next frame
-                return;
+                if (MuGhostIndexTierAt(r) == GV_TIER_KEPT && SameMapRecord(GS, MuGhostIndexMapAt(r)))
+                    KeptKeys.Add(MuGhostIndexKeyAt(r));
             }
-            KeptKeys = KeptFound;
             KeptKeys.Add("-");
         }
         ScanBoard();
         TArray<FString> Down = GS.FindAllJsonFilesRecursive(GS.GetDownloadedGhostDirectory());
-        Down.Append(WorkshopLocal(GS));
-        // Each file is read once and remembered: this runs again and again while a menu is open, and loading
-        // every downloaded ghost each time made the menus slow. One new file per call: the button stays hidden
-        // until the whole folder is known, so it never offers a ghost from a half-read list.
+        TArray<int> DownKinds;
+        for (int f = 0; f < Down.Num(); f++)
+            DownKinds.Add(2);
+        TArray<FString> Work = WorkshopLocal(GS);
+        for (int f = 0; f < Work.Num(); f++)
+        {
+            Down.Add(Work[f]);
+            DownKinds.Add(3);
+        }
+        // Every downloaded / workshop file is put in the shared index once: loading every downloaded ghost each
+        // time made the menus slow. One new file per call: the button stays hidden until the whole folder is known.
         for (int f = 0; f < Down.Num(); f++)
         {
-            int At = DownPaths.FindIndex(Down[f]);
-            if (At < 0)
+            // -1 = path-only key (no file-size API is bound; ghost files are write-once).
+            if (!MuGhostIndexHasFresh(Down[f], -1))
             {
-                FGhostReplayData G;
-                FString R = "";
-                FString E = "";
-                bool bUsable = GS.LoadReplayFromFile(Down[f], G, R, E) && SameMap(GS, G) && G.Frames.Num() >= 2;
-                DownPaths.Add(Down[f]);
-                DownKeys.Add(bUsable ? KeyOf(G, Down[f]) : "");
-                DownTimes.Add(bUsable ? GhostSecondsAt(G, Down[f]) : 0.0);
-                DownRuns.Add(bUsable ? G.Metadata.RunId : "");
-                DownWho.Add(bUsable ? G.Metadata.PlayerName : "");
-                DownDur.Add(bUsable ? GhostSeconds(G) : 0.0);
-                NextKeepScan = 0;       // one file per call: offer nothing until every file is read
+                QueueOne(Down[f], DownKinds[f]);
+                PumpScan(1);
+                NextKeepScan = 0;
                 return;
             }
         }
@@ -1519,36 +1564,48 @@ class UGvSubsystem : UScriptWorldSubsystem
         float64 Shown = ShownTime();
         int Pick = -1;
         int Fallback = -1;
+        FString PickPath = "";
+        FString FallbackPath = "";
         bool bShownKept = false;
         for (int f = 0; f < Down.Num(); f++)
         {
-            int At = DownPaths.FindIndex(Down[f]);
-            if (At < 0 || DownKeys[At].Len() == 0)
+            int Row = MuGhostIndexFind(Down[f]);
+            if (Row < 0 || !MuGhostIndexKeptAt(Row))
                 continue;
-            bool bKept = KeptKeys.Contains(DownKeys[At]);
-            if (IsShown(At, Shown))
+            if (!SameMapRecord(GS, MuGhostIndexMapAt(Row)))
+                continue;
+            bool bKept = KeptKeys.Contains(MuGhostIndexKeyAt(Row));
+            if (IsShown(Row, Shown))
             {
                 if (bKept)
                     bShownKept = true;
                 else if (Pick < 0)
-                    Pick = At;
+                {
+                    Pick = Row;
+                    PickPath = Down[f];
+                }
             }
             if (!bKept && Fallback < 0)
-                Fallback = At;
+            {
+                Fallback = Row;
+                FallbackPath = Down[f];
+            }
         }
         if (Pick < 0)
         {
             if (bShownKept)
                 return;         // the ghost on screen is kept already: offer nothing rather than another ghost
             Pick = Fallback;
+            PickPath = FallbackPath;
         }
         if (Pick < 0)
             return;
-        KeepPath = DownPaths[Pick];
+        KeepPath = PickPath;
         if (Keep != nullptr)
         {
-            float64 Bx = IsShown(Pick, Shown) ? Shown : BoardExact(DownRuns[Pick], DownWho[Pick], DownDur[Pick]);
-            FString T = TimeText(Bx > 0 ? Bx : DownTimes[Pick]);
+            int Ms = MuGhostIndexMsAt(Pick);
+            float64 Bx = IsShown(Pick, Shown) ? Shown : BoardExact(MuGhostIndexKeyAt(Pick), MuGhostIndexPlayerAt(Pick), Ms >= 0 ? Ms / 1000.0 : 0.0);
+            FString T = TimeText(Bx > 0 ? Bx : (Ms >= 0 ? Ms / 1000.0 : 0.0));
             Keep.Set(Keep.Label, f"keep ghost   {T}", FLinearColor(1, 1, 1, 0.4));
         }
     }
@@ -1562,17 +1619,17 @@ class UGvSubsystem : UScriptWorldSubsystem
         return GI.GetGhostPOVTotalDuration();
     }
 
-    // True when a downloaded file is the ghost on screen: its duration (0.05 s steps) matches the shown one.
-    bool IsShown(int At, float64 Shown)
+    // True when an indexed ghost is the one on screen: its duration (0.05 s steps) matches the shown one.
+    bool IsShown(int Row, float64 Shown)
     {
-        return Shown > 0 && DownDur[At] > 0 && Math::Abs(DownDur[At] - Shown) < 0.06;
+        int Ms = MuGhostIndexMsAt(Row);
+        return Shown > 0 && Ms > 0 && Math::Abs(Ms / 1000.0 - Shown) < 0.06;
     }
 
     // True when a ghost belongs to the map we are in. Workshop maps: the ghost's level is ws_<id> while the level here
     // is called by its title, so the game's own ghost slot / leaderboard key is asked for the id, and it is remembered.
-    bool SameMap(UGhostReplaySubsystem GS, FGhostReplayData& G)
+    bool SameMapRecord(UGhostReplaySubsystem GS, FString Lv)
     {
-        FString Lv = G.Metadata.LevelName;
         if (Lv == Map || Lv == MapRaw)
             return true;
         int Known = Opt.MapTitles.FindIndex(Map);
@@ -1592,14 +1649,6 @@ class UGvSubsystem : UScriptWorldSubsystem
         }
         return false;
     }
-
-    // Downloaded ghost files already read: path, ghost key ("" = not usable on this map), time.
-    TArray<FString> DownPaths;
-    TArray<FString> DownKeys;
-    TArray<float64> DownTimes;
-    TArray<FString> DownRuns;
-    TArray<FString> DownWho;
-    TArray<float64> DownDur;
 
     UFUNCTION()
     void OnKeep()
@@ -1651,7 +1700,14 @@ class UGvSubsystem : UScriptWorldSubsystem
         EEasyJsonCompressionFormat Fmt = GS.DetectCompressionFormatFromPath(Base + ".gz", Ignored);
         if (!GS.SaveReplayDataWithOptionalCompression(G, Base, Fmt))
             return false;
-        KeptKeys.Add(KeyOf(G, Path));
+        FString Key = KeyOf(G, Path);
+        KeptKeys.Add(Key);
+        FString Written = Base;
+        if (FPaths::FileExists(Base + ".gz"))
+            Written = Base + ".gz";
+        // No file-size API is bound in the kit: -1 = path-only key (ghost files are write-once).
+        MuGhostIndexMark(Written, -1, GV_TIER_KEPT, G.Metadata.LevelName, Key, G.Metadata.PlayerName, Ms, true);
+        MuGhostIndexFlush();
         return true;
     }
 
@@ -1688,6 +1744,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (!bOpen)
         {
             FlushOpt(true);
+            MuGhostIndexFlush();
             bWatchMenu = false;
             if (MoveWho != 0)
                 CancelMove();
@@ -1788,6 +1845,7 @@ class UGvSubsystem : UScriptWorldSubsystem
     {
         APlayerController PC = Gameplay::GetPlayerController(0);
         FlushOpt(true);
+        MuGhostIndexFlush();
         bWatchMenu = false;
         bPickerOpen = false;
         if (MoveWho != 0)
@@ -1892,16 +1950,16 @@ class UGvSubsystem : UScriptWorldSubsystem
         SetMoveUi();
     }
 
-    UFUNCTION() void OnMovePicker() { ToggleMove(1); }
-    UFUNCTION() void OnMoveOpts() { ToggleMove(2); }
-    UFUNCTION() void OnMoveCancelP() { CancelMove(); }
-    UFUNCTION() void OnMoveCancelO() { CancelMove(); }
+    UFUNCTION() void OnMovePicker() { DisarmDel(); ToggleMove(1); }
+    UFUNCTION() void OnMoveOpts() { DisarmDel(); ToggleMove(2); }
+    UFUNCTION() void OnMoveCancelP() { DisarmDel(); CancelMove(); }
+    UFUNCTION() void OnMoveCancelO() { DisarmDel(); CancelMove(); }
 
     bool bOffInit = false;
 
     UFUNCTION() void OnDragEnd() { DragWho = 0; }
-    UFUNCTION() void OnDragPicker() { BeginDrag(1); }
-    UFUNCTION() void OnDragOpts() { BeginDrag(2); }
+    UFUNCTION() void OnDragPicker() { DisarmDel(); BeginDrag(1); }
+    UFUNCTION() void OnDragOpts() { DisarmDel(); BeginDrag(2); }
 
     void DragTick(APlayerController PC)
     {
@@ -1970,6 +2028,12 @@ class UGvSubsystem : UScriptWorldSubsystem
     {
         if (Picker == nullptr)
             return;
+        float64 NowD = Gameplay::GetRealTimeSeconds();
+        if (DelArmPath.Len() > 0 && (NowD > DelArmUntil || IndexOf(DelArmPath) < 0))
+        {
+            DelArmPath = "";
+            DelArmUntil = -1;
+        }
         int N = Ghosts.Num();
         int A = IndexOf(PathA);
         int B = IndexOf(PathB);
@@ -1991,6 +2055,9 @@ class UGvSubsystem : UScriptWorldSubsystem
             {
                 Picker.Set(Picker.Rows[i], "", GvWhite());
                 Picker.RowBg[i].SetColorAndOpacity(FLinearColor(1, 1, 1, 0));
+                Picker.DelHit[i].SetVisibility(ESlateVisibility::Collapsed);
+                Picker.DelBg[i].SetVisibility(ESlateVisibility::Collapsed);
+                Picker.DelTx[i].SetVisibility(ESlateVisibility::Collapsed);
                 continue;
             }
             FString Kind = Ghosts[k].Kind == 0 ? "kept" : (Ghosts[k].Kind == 1 ? "yours" : "leaderboard");
@@ -2004,6 +2071,29 @@ class UGvSubsystem : UScriptWorldSubsystem
             Picker.Set(Picker.Rows[i], f"{Mark}    {T}    {Who}    ({Kind})" + Tail, C);
             bool bHover = !bOptionsOpen && Picker.RowHit[i].IsHovered();
             Picker.RowBg[i].SetColorAndOpacity(FLinearColor(1, 1, 1, k == A || k == B ? 0.05 : (bHover ? 0.07 : 0)));
+            if (Ghosts[k].Kind == 0)
+            {
+                bool bArm = DelArmPath == Ghosts[k].Path;
+                FString DelLabel = "x";
+                FLinearColor DelCol = GvGrey();
+                if (bArm)
+                {
+                    DelLabel = "sure?";
+                    DelCol = GvGold();
+                }
+                bool bDelHover = !bOptionsOpen && Picker.DelHit[i].IsHovered();
+                Picker.DelHit[i].SetVisibility(ESlateVisibility::Visible);
+                Picker.DelBg[i].SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+                Picker.DelTx[i].SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+                Picker.Set(Picker.DelTx[i], DelLabel, DelCol);
+                Picker.DelBg[i].SetColorAndOpacity(FLinearColor(1, 1, 1, bArm ? 0.22 : (bDelHover ? 0.16 : 0.08)));
+            }
+            else
+            {
+                Picker.DelHit[i].SetVisibility(ESlateVisibility::Collapsed);
+                Picker.DelBg[i].SetVisibility(ESlateVisibility::Collapsed);
+                Picker.DelTx[i].SetVisibility(ESlateVisibility::Collapsed);
+            }
         }
         RefreshNote(A, B);
         Picker.Set(Picker.Btns[0], "Watch", A >= 0 ? GvWhite() : GvGrey());
@@ -2082,6 +2172,7 @@ class UGvSubsystem : UScriptWorldSubsystem
     UFUNCTION()
     void OnNoteClick()
     {
+        DisarmDel();
         bTyping = true;
     }
 
@@ -2163,7 +2254,7 @@ class UGvSubsystem : UScriptWorldSubsystem
             }
             return;
         }
-        Cast<UCanvasPanelSlot>(Cv.Slot).SetPosition(FVector2D(GV_W - 16 - 270, GV_ROW_Y + Row * GV_ROW_H - 3));
+        Cast<UCanvasPanelSlot>(Cv.Slot).SetPosition(FVector2D(GV_W - 16 - 312, GV_ROW_Y + Row * GV_ROW_H - 3));
         FString Key = Ghosts[A].Key;
         if (Key != NoteKey)
         {
@@ -2182,8 +2273,111 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     FString LastPick;
 
+    void DisarmDel()
+    {
+        DelArmPath = "";
+        DelArmUntil = -1;
+    }
+
+    // First click on a kept row's delete button arms it ("sure?" for 3 s); the second click deletes the ghost.
+    void DelRow(int i)
+    {
+        if (bOptionsOpen)
+        {
+            DisarmDel();
+            return;
+        }
+        int k = Top + i;
+        if (k < 0 || k >= Ghosts.Num())
+            return;
+        if (Ghosts[k].Kind != 0)
+            return;
+        FString P = Ghosts[k].Path;
+        float64 Now = Gameplay::GetRealTimeSeconds();
+        if (DelArmPath != P || Now > DelArmUntil)
+        {
+            DelArmPath = P;
+            DelArmUntil = Now + 3.0;
+            RefreshPicker();
+            return;
+        }
+        DelArmPath = "";
+        DelArmUntil = -1;
+        DeleteKept(k);
+    }
+
+    // Delete one kept ghost file (only inside GhostView's keep folder for this map) and forget it everywhere.
+    void DeleteKept(int k)
+    {
+        if (k < 0 || k >= Ghosts.Num())
+            return;
+        if (Ghosts[k].Kind != 0)
+            return;
+        FString P = Ghosts[k].Path;
+        FString Key = Ghosts[k].Key;
+        FString Dir = KeptDir();
+        if (Dir.Len() == 0)
+            return;
+        // The game lists paths with mixed / and \\: compare both with forward slashes only.
+        FString Root = Dir.Replace("\\", "/") + "/";
+        FString PSlash = P.Replace("\\", "/");
+        FString Rel = PSlash.Replace(Root, "");
+        if (Rel.Len() == 0 || Rel == PSlash || PSlash != Root + Rel || Rel.Contains(".."))
+            return;
+        GhostReplayFile::DeleteFileIfExists(P);
+        GhostReplayFile::DeleteFileIfExists(P + ".gz");
+        GhostReplayFile::DeleteFileIfExists(P + ".json.gz");
+        Ghosts.RemoveAt(k);
+        Top = Math::Clamp(Top, 0, Math::Max(0, Ghosts.Num() - GV_ROWS));
+        for (int q = QFiles.Num() - 1; q >= 0; q--)
+        {
+            if (QFiles[q] == P)
+            {
+                QFiles.RemoveAt(q);
+                if (q < QKinds.Num())
+                    QKinds.RemoveAt(q);
+            }
+        }
+        int Ki = KeptKeys.FindIndex(Key);
+        if (Ki >= 0)
+            KeptKeys.RemoveAt(Ki);
+        if (Opt != nullptr)
+        {
+            int Si = Opt.SeenKeys.FindIndex(Key);
+            if (Si >= 0)
+            {
+                Opt.SeenKeys.RemoveAt(Si);
+                SaveOpt();
+            }
+        }
+        if (PathA == P)
+        {
+            PathA = PathB;
+            PathB = "";
+        }
+        else if (PathB == P)
+            PathB = "";
+        if (LastPick == P)
+        {
+            LastPick = PathA;
+            if (LastPick.Len() == 0)
+                LastPick = PathB;
+        }
+        if (NoteKey == Key)
+        {
+            NoteKey = "";
+            Typed = "";
+            bTyping = false;
+        }
+        CalNote = "";
+        MuGhostIndexForget(P);
+        MuGhostIndexFlush();
+        Say("Ghost deleted");
+    }
+
     void PickRow(int i)
     {
+        DisarmDel();
         int k = Top + i;
         if (bOptionsOpen || k >= Ghosts.Num())
             return;
@@ -2221,9 +2415,24 @@ class UGvSubsystem : UScriptWorldSubsystem
     UFUNCTION() void OnRow11() { PickRow(11); }
     UFUNCTION() void OnRow12() { PickRow(12); }
     UFUNCTION() void OnRow13() { PickRow(13); }
+    UFUNCTION() void OnDel0() { DelRow(0); }
+    UFUNCTION() void OnDel1() { DelRow(1); }
+    UFUNCTION() void OnDel2() { DelRow(2); }
+    UFUNCTION() void OnDel3() { DelRow(3); }
+    UFUNCTION() void OnDel4() { DelRow(4); }
+    UFUNCTION() void OnDel5() { DelRow(5); }
+    UFUNCTION() void OnDel6() { DelRow(6); }
+    UFUNCTION() void OnDel7() { DelRow(7); }
+    UFUNCTION() void OnDel8() { DelRow(8); }
+    UFUNCTION() void OnDel9() { DelRow(9); }
+    UFUNCTION() void OnDel10() { DelRow(10); }
+    UFUNCTION() void OnDel11() { DelRow(11); }
+    UFUNCTION() void OnDel12() { DelRow(12); }
+    UFUNCTION() void OnDel13() { DelRow(13); }
 
     UFUNCTION() void OnBtn0()
     {
+        DisarmDel();
         if (bOptionsOpen)
             return;
         if (bWatching)
@@ -2236,6 +2445,7 @@ class UGvSubsystem : UScriptWorldSubsystem
     }
     UFUNCTION() void OnBtn1()
     {
+        DisarmDel();
         if (bOptionsOpen)
             return;
         bLive = !bLive;
@@ -2252,15 +2462,17 @@ class UGvSubsystem : UScriptWorldSubsystem
     }
     UFUNCTION() void OnBtn2()
     {
+        DisarmDel();
         if (bOptionsOpen)
             return;
         Opt.bCinematic = !Opt.bCinematic;
         SaveOpt();
         RefreshPicker();
     }
-    UFUNCTION() void OnBtn3() { SetOptions(!bOptionsOpen); }
+    UFUNCTION() void OnBtn3() { DisarmDel(); SetOptions(!bOptionsOpen); }
     UFUNCTION() void OnBtn4()
     {
+        DisarmDel();
         if (bOptionsOpen)
             return;
         if (bWatchMenu)
@@ -2599,6 +2811,7 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     void ChangeLook(int S, int Dir)
     {
+        DisarmDel();
         int V = Math::Clamp(LookValue(S) + Dir, LookMin(S), LookMax(S));
         if (S == 0) Opt.LookBright = V;
         else if (S == 1) Opt.LookGamma = V;
@@ -2617,6 +2830,7 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     UFUNCTION() void OnLookReset()
     {
+        DisarmDel();
         Opt.LookBright = GvLookDef(0);
         Opt.LookGamma = GvLookDef(1);
         Opt.LookContrast = GvLookDef(2);
@@ -2659,6 +2873,7 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     void ChangeOpt(int i)
     {
+        DisarmDel();
         if (i == 0) Opt.bFill = !Opt.bFill;
         if (i == 1) Opt.Fov = Opt.Fov >= 140 ? 80 : Opt.Fov + 10;
         if (i == 2) Opt.bSwap = !Opt.bSwap;
@@ -2716,6 +2931,7 @@ class UGvSubsystem : UScriptWorldSubsystem
 
     void SetTheme(int T)
     {
+        DisarmDel();
         Opt.Theme = T;
         SaveOpt();
         Rebuild();
@@ -2733,7 +2949,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         SetPicker(true);
         SetOptions(true);
     }
-    UFUNCTION() void OnOptClose() { SetOptions(false); }
+    UFUNCTION() void OnOptClose() { DisarmDel(); SetOptions(false); }
 
     // ------------------------------------------------------------------ watching
 

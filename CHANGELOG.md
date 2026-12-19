@@ -2,6 +2,13 @@
 
 Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
 
+## 1.5.0 (2026-12-19)
+
+- Each kept ghost in the F5 list has a small x. Click it once (it asks "sure?"), click again within 3 seconds to delete that kept ghost. Ghosts that are not kept never get the button.
+- Ghost files are read once and remembered, so the ghost list and the keep button no longer re-read the same files every time a menu opens. The memory is shared with Routebook, so the two mods do not read the same files twice.
+
+Works on VHOLUME 1.0.1.359.
+
 ## 1.4.1 (2026-12-17)
 
 - The Mods button on the main menu only appears when an installed mod has a menu entry that lives in it. With GhostView on its own there is no button.

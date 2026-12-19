@@ -2,6 +2,14 @@
 
 Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
 
+## 1.6.0 (2026-12-19)
+
+- New setting, Camera movement (lean into sideways movement, a wider view at speed, a dip on landing, a lower eye in a slide). It is off by default, so the watch camera is steady unless you turn it on.
+- A black watch picture on some setups is now fixed automatically. If the picture comes out transparent, GhostView notices a moment after a watch starts and draws the camera onto an opaque picture from then on. Nothing to switch on. If you still get a black picture, please report it.
+- The Settings window is a little taller to fit the new line, and the Theme line moved down by one.
+
+Works on VHOLUME 1.0.1.359.
+
 ## 1.5.0 (2026-12-19)
 
 - Each kept ghost in the F5 list has a small x. Click it once (it asks "sure?"), click again within 3 seconds to delete that kept ghost. Ghosts that are not kept never get the button.

@@ -22,11 +22,11 @@ const float32 GV_ROW_H = 28;
 const float32 GV_KEEP_W = 170;
 const float32 GV_KEEP_X = 0.0755;   // leaderboard: under RESTART / SHARE / IMPORT, clear of the game's ghost panel
 const float32 GV_KEEP_Y = 0.885;
-const int GV_OPTS = 9;
-const int GV_THEME_LINE = 7;
+const int GV_OPTS = 10;
+const int GV_THEME_LINE = 8;
 const int GV_THEMES = 10;
 const float64 GV_SPEED_SCALE = 1.0;
-const FString GV_VERSION = "1.5.0";
+const FString GV_VERSION = "1.6.0";
 
 // Picture defaults (steps), chosen to look close to the game's own view. 0 is the plain capture.
 int GvLookDef(int S)
@@ -179,6 +179,10 @@ class UGvSave : USaveGame
     TArray<FString> MapIds;         // ... and the ws_<id> its ghosts carry (learned when the game shows it)
     UPROPERTY()
     bool bNoLabels = false;
+    UPROPERTY()
+    bool bAlphaFix = false;     // set automatically when the watch picture comes out transparent/black (capture alpha 0): composite onto an opaque target
+    UPROPERTY()
+    bool bFeel = false;         // watch camera movement (lean, wider view at speed, landing dip, slide eye, rumble); off by default
     UPROPERTY()
     bool bStay = false;         // after watching: stay where you are instead of going back to the start
     UPROPERTY()
@@ -475,9 +479,9 @@ class UGvOptions : UGvWidget
     void Build(UObject Owner)
     {
         MakeRoot();
-        UCanvasPanel P = Centered(560, 636);
+        UCanvasPanel P = Centered(560, 676);
         Panel = P;
-        DragHit(P, Owner, n"OnDragOpts", 560, 636);
+        DragHit(P, Owner, n"OnDragOpts", 560, 676);
         AddMoveButtons(P, Owner, n"OnMoveOpts", n"OnMoveCancelO", 200, 16, 560);
         Text(P, "SETTINGS", 20, GvWhite(), 24, 16);
         Text(P, "Click a line to change it.", 11, GvGrey(), 26, 50);
@@ -2745,6 +2749,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (i == 4) return Opt.bShowCp ? "Compare checkpoints:  shown" : "Compare checkpoints:  hidden (live difference only)";
         if (i == 5) return Opt.bCinematic ? "Cinematic:  on (just the picture; timeline when paused)" : "Cinematic:  off";
         if (i == 6) return Opt.bStay ? "After watching:  stay where you are" : "After watching:  go back to the start";
+        if (i == 7) return Opt.bFeel ? "Camera movement:  on (lean, wider view at speed, landing dip, slide eye)" : "Camera movement:  off (steady camera)";
         if (i == GV_THEME_LINE) return "Theme:  " + GvThemeName(Opt.Theme) + "   v";
         return "Reset all settings to default";
     }
@@ -2881,6 +2886,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         if (i == 4) Opt.bShowCp = !Opt.bShowCp;
         if (i == 5) Opt.bCinematic = !Opt.bCinematic;
         if (i == 6) Opt.bStay = !Opt.bStay;
+        if (i == 7) Opt.bFeel = !Opt.bFeel;
         if (i == GV_THEME_LINE)
         {
             bool bShow = Options.Drop.GetVisibility() == ESlateVisibility::Collapsed;
@@ -3043,6 +3049,8 @@ class UGvSubsystem : UScriptWorldSubsystem
         CamL = MakeCam(RL);
         CamR = bTwo ? MakeCam(RR) : nullptr;
         bMoving = false;
+        AlphaTick = 0;
+        bAlphaDone = Opt.bAlphaFix;
         BuildScreen();
         bPaused = false;
         Speed = 1;
@@ -3091,6 +3099,8 @@ class UGvSubsystem : UScriptWorldSubsystem
     int Retries = 0;
     float64 PovSince = 0;
     bool bMoving = false;
+    int AlphaTick = 0;
+    bool bAlphaDone = false;
     bool bRestarted = false;
     float64 NextPovTry = 0;
     float64 AtEndSince = -1;
@@ -3464,6 +3474,50 @@ class UGvSubsystem : UScriptWorldSubsystem
         bSpeedSpotPlaced = true;
     }
 
+    // Some setups return capture alpha 0 (the picture is then drawn transparent = a black screen). The fix is to
+    // composite the camera output onto an opaque render target. Applied automatically once a black picture is detected.
+    void ApplyAlphaFix(AGvCam C)
+    {
+        if (C == nullptr || !Opt.bAlphaFix)
+            return;
+        C.Cap.CompositeMode = ESceneCaptureCompositeMode::SCCM_Composite;
+        if (C.Cap.TextureTarget != nullptr)
+            C.Cap.TextureTarget.ClearColor = FLinearColor(0, 0, 0, 1);
+    }
+
+    void CheckPictureAlpha()
+    {
+        if (CamL == nullptr || CamL.Cap.TextureTarget == nullptr)
+            return;
+        UTextureRenderTarget2D T = CamL.Cap.TextureTarget;
+        int W = T.SizeX;
+        int H = T.SizeY;
+        if (W < 8 || H < 8)
+            return;
+        TArray<float> Xs;
+        TArray<float> Ys;
+        Xs.Add(0.5); Ys.Add(0.5);
+        Xs.Add(0.25); Ys.Add(0.5);
+        Xs.Add(0.75); Ys.Add(0.5);
+        Xs.Add(0.5); Ys.Add(0.25);
+        Xs.Add(0.5); Ys.Add(0.75);
+        int Low = 0;
+        for (int k = 0; k < 5; k++)
+        {
+            FColor Px = Rendering::ReadRenderTargetPixel(T, Math::FloorToInt(W * Xs[k]), Math::FloorToInt(H * Ys[k]));
+            if (Px.A < 128)
+                Low++;
+        }
+        if (Low >= 4)
+        {
+            Opt.bAlphaFix = true;
+            SaveOpt();
+            ApplyAlphaFix(CamL);
+            ApplyAlphaFix(CamR);
+            bAlphaDone = true;
+        }
+    }
+
     AGvCam MakeCam(UTextureRenderTarget2D RT)
     {
         AGvCam C = Cast<AGvCam>(SpawnActor(AGvCam::StaticClass(), FVector(0, 0, 0), FRotator(0, 0, 0)));
@@ -3480,6 +3534,7 @@ class UGvSubsystem : UScriptWorldSubsystem
         C.Cap.PostProcessSettings.MotionBlurAmount = 0.0;
         C.Cap.PostProcessBlendWeight = 1.0;
         ApplyLook(C);
+        ApplyAlphaFix(C);
         if (Gameplay::GetPlayerPawn(0) != nullptr)
             C.Cap.HiddenActors.Add(Gameplay::GetPlayerPawn(0));
         return C;
@@ -3888,6 +3943,13 @@ class UGvSubsystem : UScriptWorldSubsystem
         int N = D.Frames.Num();
         if (N < 2 || Cam == nullptr)
             return;
+        if (!Opt.bFeel)
+        {
+            // Steady camera: just the ghost's own view at your field of view, no lean, dip, slide eye or rumble.
+            S.Fov = Opt.Fov;
+            Cam.Cap.FOVAngle = Opt.Fov;
+            return;
+        }
         int Ix = Math::Clamp(Frame, 0, N - 1);
         FVector V = D.Frames[Ix].Velocity;
         int Mode = int(D.Frames[Ix].AnimationData.MovementMode);
@@ -4066,6 +4128,14 @@ class UGvSubsystem : UScriptWorldSubsystem
                 return;
             }
         }
+        if (bMoving && !bAlphaDone)
+        {
+            AlphaTick++;
+            if (AlphaTick == 40 || AlphaTick == 90)
+                CheckPictureAlpha();
+            if (AlphaTick >= 90)
+                bAlphaDone = true;
+        }
         ClockA = Clock;
         ClockB = Clock;
         float64 Total = GI.GetGhostPOVTotalDuration();
@@ -4116,7 +4186,7 @@ class UGvSubsystem : UScriptWorldSubsystem
             LastKL = bBLeft ? MaskB : MaskA;
             LastKR = bBLeft ? MaskA : MaskB;
         }
-        // The camera feel is always on: each half follows its own ghost (swap only changes the side).
+        // Camera movement is an option (off by default): each half follows its own ghost (swap only changes the side).
         if (bBLeft)
             CineFx(Now, Eye, RotB, DataB, FrameB, CamL, CineL);
         else

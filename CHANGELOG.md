@@ -2,6 +2,12 @@
 
 Numbers like #2 are [issues](https://github.com/juiceybgg/GhostView/issues). Every version is tagged (`v1.0.0`, `v1.0.1`, ...); older downloads are on the releases page.
 
+## 1.6.1 (2026-12-21)
+
+No change in the game.
+
+- Installer: if the record of what is installed goes missing, the installer now recognises every one of my mods in the game file, so it can no longer save an already modded file as the original. It also knows the original file of the current VHOLUME version (Steam build 27527208).
+
 ## 1.6.0 (2026-12-19)
 
 - New setting, Camera movement (lean into sideways movement, a wider view at speed, a dip on landing, a lower eye in a slide). It is off by default, so the watch camera is steady unless you turn it on.
@@ -89,7 +95,7 @@ Known issues: speed readouts during Watch (#1), install record sometimes not sav
 - Works with the 2026-12-07 VHOLUME update.
 
 - Fixed: the installer could take a game file changed by another mod (for example InfiniRace) for the original (#8). It now tells you, and lets you keep that file and continue from the original game file (Steam verifies it for you), or cancel. When you later run RESTORE it asks whether to put your old file back, so your other mod comes back as it was.
-- The installer now also works alongside Shuffle% and Party Play installed separately: each install adds to the others.
+- The installer now also works alongside Shuffle% installed separately: each install adds to the others.
 
 Known issues: speed readouts during Watch (#1), install record sometimes not saved (#6), Esc while typing a note can open the pause menu (#7).
 

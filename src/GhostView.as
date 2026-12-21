@@ -26,7 +26,7 @@ const int GV_OPTS = 10;
 const int GV_THEME_LINE = 8;
 const int GV_THEMES = 10;
 const float64 GV_SPEED_SCALE = 1.0;
-const FString GV_VERSION = "1.6.0";
+const FString GV_VERSION = "1.6.1";
 
 // Picture defaults (steps), chosen to look close to the game's own view. 0 is the plain capture.
 int GvLookDef(int S)
